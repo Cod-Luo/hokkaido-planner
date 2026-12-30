@@ -2,5 +2,9 @@ node_modules
 dist
 .git
 .env*
+web.env
+hostname.env
+access.url*
+手机访问.html
 data
 *.sqlite*

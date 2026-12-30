@@ -1,8 +1,13 @@
 // Google Map Tiles API. Share only the provider session across views, never a user key or tile cache.
-const style = (featureType, elementType, color) => ({
+const hide = (featureType, elementType = 'labels') => ({
   featureType,
   elementType,
-  stylers: [color === 'off' ? { visibility: 'off' } : { color }],
+  stylers: [{ visibility: 'off' }],
+})
+const tint = (featureType, color, elementType = 'geometry.fill') => ({
+  featureType,
+  elementType,
+  stylers: [{ color }],
 })
 const settings = {
   mapType: 'roadmap',
@@ -10,23 +15,23 @@ const settings = {
   region: 'JP',
   scale: 'scaleFactor2x',
   highDpi: true,
+  // Keep major roads, rail stations and city names. The app draws saved places separately.
   styles: [
-    style('poi.business', 'all', 'off'),
-    style('poi', 'labels.icon', 'off'),
-    style('landscape.man_made', 'geometry.fill', '#eef1f5'),
-    style('landscape.natural', 'geometry.fill', '#e6f2e7'),
-    style('poi.park', 'geometry.fill', '#c4e8ce'),
-    style('water', 'geometry.fill', '#aedaf7'),
-    style('road.arterial', 'geometry.fill', '#ffffff'),
-    style('road.highway', 'geometry.fill', '#ffe5b3'),
-    style('road.local', 'geometry.fill', '#ffffff'),
-    style('road', 'labels.text.fill', '#71829a'),
-    style('road.local', 'labels', 'off'),
-    style('transit.line', 'geometry', '#c0ccda'),
-    style('transit.station.bus', 'labels', 'off'),
-    style('transit.station.rail', 'labels.text', 'off'),
-    style('road', 'labels.icon', 'off'),
-    style('poi.park', 'labels.text.fill', '#43845c'),
+    hide('poi'),
+    hide('road.local'),
+    hide('road', 'labels.icon'),
+    hide('transit.station.bus'),
+    hide('transit.line'),
+    hide('administrative.land_parcel'),
+    hide('administrative.neighborhood'),
+    tint('landscape.man_made', '#f1f3f6'),
+    tint('poi.park', '#d5ecda'),
+    tint('water', '#bcdef4'),
+    tint('road.local', '#ffffff'),
+    tint('road.arterial', '#ffffff'),
+    tint('road.highway', '#fbe5bd'),
+    tint('road', '#64758c', 'labels.text.fill'),
+    tint('transit.line', '#c7d0dc', 'geometry'),
   ],
 }
 export function googleTiles(key) {

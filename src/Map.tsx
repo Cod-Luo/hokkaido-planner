@@ -14,7 +14,7 @@ import {
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { type Point, type Place, type Day, cats, photoFor } from './util'
-import { mapName } from './mapLabels.mjs'
+import { japaneseName, mapName } from './mapLabels.mjs'
 import { addGoogleMap } from './GoogleLayer'
 type Props = {
   google: boolean
@@ -133,9 +133,13 @@ export default function MapView(props: Props) {
   }, [props.filterKey])
   useEffect(() => {
     if (focus)
-      map.current!.setView([focus.lat, focus.lng], Math.max(14, map.current!.getZoom()), {
-        animate: false,
-      })
+      map.current!.setView(
+        [focus.lat, focus.lng],
+        Math.max(active && !day ? 17 : 14, map.current!.getZoom()),
+        {
+          animate: false,
+        },
+      )
   }, [focus])
   useEffect(() => {
     const m = map.current!,
@@ -178,7 +182,8 @@ export default function MapView(props: Props) {
       }
       const size = m.getSize()
       const measure = document.createElement('canvas').getContext('2d')!
-      measure.font = '700 12px -apple-system, BlinkMacSystemFont, sans-serif'
+      const englishFont = '600 13px -apple-system, BlinkMacSystemFont, sans-serif'
+      const localFont = '500 11px "Hiragino Sans", "Noto Sans JP", sans-serif'
       const positions = used.map((x) => m.layerPointToContainerPoint(x.pt))
       const blocked = positions.map(({ x, y }) => ({
         left: x - 24,
@@ -186,11 +191,19 @@ export default function MapView(props: Props) {
         top: y - 47,
         bottom: y + 5,
       }))
-      blocked.push(
-        { left: 0, right: 156, top: 0, bottom: 70 },
-        { left: size.x - 72, right: size.x, top: 0, bottom: 75 },
-        { left: size.x - 73, right: size.x, top: size.y - 260, bottom: size.y },
-      )
+      // The detail sheet hides most controls on phones, freeing room for longer labels.
+      const frame = m.getContainer().getBoundingClientRect()
+      const controls = m.getContainer().parentElement?.querySelectorAll('.region, .layers, .tools')
+      controls?.forEach((control) => {
+        const rect = control.getBoundingClientRect()
+        if (rect.width && rect.height)
+          blocked.push({
+            left: rect.left - frame.left - 6,
+            right: rect.right - frame.left + 6,
+            top: rect.top - frame.top - 6,
+            bottom: rect.bottom - frame.top + 6,
+          })
+      })
       const names = m.getZoom() >= 12 && !isRoute
       for (const [i, { group: cluster }] of used.entries()) {
         const p = cluster[0],
@@ -202,13 +215,17 @@ export default function MapView(props: Props) {
         const picture =
           !!src &&
           !isRoute &&
+          num === 1 &&
           (lit ||
             (m.getZoom() >= 12 &&
-              (num > 1 || p.cat === 'Sights' || p.cat === 'Nature' || m.getZoom() >= 15)))
+              (p.cat === 'Sights' || p.cat === 'Nature' || m.getZoom() >= 15)))
         const title = mapName(p.name)
-        const description = num > 1 ? title + ' · ' + num + ' nearby places' : title
+        const local = japaneseName(p)
+        const description = [title, local, num > 1 ? num + ' nearby places' : '']
+          .filter(Boolean)
+          .join(' · ')
         const tint = isRoute || checked ? '#2859df' : visited.includes(p.id) ? '#75849b' : color
-        const countOnly = num > 1 && !picture && !isRoute
+        const countOnly = num > 1 && !isRoute
         const html = renderToStaticMarkup(
           <span
             className={
@@ -231,7 +248,6 @@ export default function MapView(props: Props) {
             ) : (
               <Icon size={17} strokeWidth={2.4} />
             )}
-            {picture && num > 1 && <b className="pinCount">{num}</b>}
             {picture && checked && (
               <b className="pinTick">
                 <Check size={13} strokeWidth={3} />
@@ -253,30 +269,47 @@ export default function MapView(props: Props) {
         const { x, y } = positions[i]
         let placed = false
         if (names && !countOnly && (picture || checked || lit || m.getZoom() >= 14)) {
-          const w = Math.ceil(measure.measureText(title).width) + 10
+          const bilingual = local && num === 1 && (lit || m.getZoom() >= 15)
+          measure.font = englishFont
+          const primaryWidth = measure.measureText(title).width
+          measure.font = localFont
+          const localWidth = bilingual ? measure.measureText(local).width : 0
           const d = picture ? 30 : 23
-          for (const side of x > size.x * 0.52 ? [-1, 1] : [1, -1]) {
-            const left = side === 1 ? x + d : x - w - d,
-              top = y - 33
-            const right = left + w,
-              bottom = top + 22
-            if (
-              left < 7 ||
-              right > size.x - 7 ||
-              top < 10 ||
-              bottom > size.y - 42 ||
-              blocked.some((b) => left < b.right && right > b.left && top < b.bottom && bottom > b.top)
-            )
-              continue
-            const label = document.createElement('span')
-            label.className = 'pinName'
-            label.textContent = title
-            label.style.left = left - x + 22 + 'px'
-            label.style.width = w + 'px'
-            pin.getElement()?.append(label)
-            blocked.push({ left, right, top, bottom })
-            placed = true
-            break
+          // Keep the primary label if only one line fits near another pin or the map edge.
+          placement: for (const withLocal of bilingual ? [true, false] : [false]) {
+            const w = Math.ceil(Math.max(primaryWidth, withLocal ? localWidth : 0)) + 10
+            const height = withLocal ? 34 : 20
+            for (const side of x > size.x * 0.52 ? [-1, 1] : [1, -1]) {
+              const left = side === 1 ? x + d : x - w - d,
+                top = y - 22 - height / 2
+              const right = left + w,
+                bottom = top + height
+              if (
+                left < 7 ||
+                right > size.x - 7 ||
+                top < 10 ||
+                bottom > size.y - 42 ||
+                blocked.some((b) => left < b.right && right > b.left && top < b.bottom && bottom > b.top)
+              )
+                continue
+              const label = document.createElement('span')
+              label.className = 'pinName'
+              label.textContent = title
+              if (withLocal) {
+                const secondary = document.createElement('span')
+                secondary.lang = 'ja'
+                secondary.textContent = local
+                label.append(secondary)
+              }
+              label.style.top = top - y + 44 + 'px'
+              label.style.textAlign = side === 1 ? 'left' : 'right'
+              label.style.left = left - x + 22 + 'px'
+              label.style.width = w + 'px'
+              pin.getElement()?.append(label)
+              blocked.push({ left, right, top, bottom })
+              placed = true
+              break placement
+            }
           }
         }
         if (!placed || num > 1) {

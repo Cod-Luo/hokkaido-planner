@@ -42,7 +42,6 @@ header,
 nav,
 .right,
 .saved,
-.clock,
 .search,
 .entry,
 .place,
@@ -152,14 +151,12 @@ nav svg,
   margin-left: auto;
   gap: 21px;
 }
-.clock,
 .saved {
   font-size: 14px;
   font-weight: 650;
   gap: 7px;
   color: #4a586b;
 }
-.clock svg,
 .saved svg {
   width: 17px;
 }
@@ -746,6 +743,12 @@ textarea,
 .details h2 {
   margin-top: 6px;
 }
+.details .localName {
+  margin-top: 3px;
+  font-size: 15px;
+  color: var(--soft);
+  font-family: 'Hiragino Sans', 'Noto Sans JP', sans-serif;
+}
 .details a,
 .details .row button {
   font-size: 13px;
@@ -953,7 +956,6 @@ h2 {
     gap: 5px;
     letter-spacing: normal;
   }
-  .clock,
   .saved {
     display: none;
   }
@@ -1979,38 +1981,31 @@ h2 {
   filter: drop-shadow(0 2px 6px #102c5666);
   transform: translate(-50%, -50%) scale(1.12);
 }
-.pinCount,
 .pinTick {
   display: grid;
   place-items: center;
   position: absolute;
   min-width: 20px;
   height: 20px;
-  padding: 0 4px;
+  padding: 0;
   border-radius: 12px;
   right: -10px;
-  top: -10px;
+  bottom: -6px;
   background: #2859df;
   color: #fff;
   border: 2px solid white;
   font-size: 11px;
   font-weight: 800;
 }
-.pinTick {
-  top: auto;
-  bottom: -6px;
-  padding: 0;
-}
 .pinName {
   position: absolute;
   white-space: nowrap;
-  text-align: center;
-  top: 10px;
-  line-height: 22px;
-  font-size: 12px;
-  font-weight: 700;
+  padding: 0 4px;
+  line-height: 20px;
+  font-size: 13px;
+  font-weight: 600;
   color: #203455;
-  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, sans-serif;
   text-shadow:
     1px 1px 0 white,
     -1px -1px 0 white,
@@ -2018,6 +2013,17 @@ h2 {
     -1px 1px 0 white,
     0 0 4px white,
     0 0 5px white;
+}
+.pinName [lang='ja'] {
+  display: block;
+  font: 500 11px/14px 'Hiragino Sans', 'Noto Sans JP', sans-serif;
+  color: #485468;
+}
+.placePin.highlight + .pinName {
+  background: white;
+  border-radius: 5px;
+  box-shadow: 0 0 0 3px white, 0 2px 9px 2px #20345530;
+  text-shadow: none;
 }
 .googleCredit {
   position: absolute;
@@ -2194,4 +2200,110 @@ h2 {
     height: 39px;
     top: 9px;
   }
+}
+
+/* Reading mode keeps the full itinerary in one continuous column. */
+.dayhead .editDay {
+  margin-left: auto;
+  padding: 0 8px;
+  color: #485976;
+  min-height: 40px;
+}
+.dayhead .daybar { margin-top: 4px; }
+.schedule:has(.travelPost) { padding: 16px 22px 30px; }
+.travelPost { overflow-wrap: anywhere; }
+.postSummary, .postSummary strong, .journeyHead, .journey li, .journey small {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.postSummary {
+  color: var(--soft);
+  flex-wrap: wrap;
+  font-size: 13px;
+  line-height: 1.6;
+  margin-bottom: 14px;
+}
+.postSummary span+span::before {
+  content: '·';
+  margin-right: 7px;
+}
+.postSummary strong { color: var(--ink); font-size: 15px; margin-right: 4px; }
+.travelPost .warn, .priorStops { margin-bottom: 12px; color: #86612b; font-size: 14px; }
+.postStop h2 button {
+  font-weight: 800;
+  font-size: 21px;
+  line-height: 1.35;
+  text-align: left;
+  align-items: baseline;
+  gap: 8px;
+}
+.postStop h2 button span { color: var(--blue); font-size: 23px; }
+.postTime {
+  font-size: 13px;
+  color: #586c87;
+  margin: 5px 0 10px;
+  font-variant-numeric: tabular-nums;
+}
+.postTime b { color: #00795a; margin-left: 5px; }
+.postStop > p {
+  font-size: 16px;
+  font-weight: 450;
+  line-height: 1.72;
+  color: #34445a;
+  margin-bottom: 12px;
+  white-space: pre-line;
+}
+.storyPhoto {
+  width: 100%;
+  display: block;
+  aspect-ratio: 1.78;
+  border-radius: 15px;
+  overflow: hidden;
+  position: relative;
+  background: #edf1f7;
+}
+.storyPhoto img { display: block; width: 100%; height:100%; object-fit:cover; }
+.storyPhoto span {
+  position:absolute;
+  right:10px;
+  bottom:10px;
+  display:grid;
+  place-items:center;
+  width:31px;
+  height:31px;
+  border-radius:50%;
+  background:#10213988;
+  color:white;
+}
+.journey {
+  font-size: 14px;
+  color: #425472;
+  line-height: 1.6;
+  padding: 6px 14px 12px;
+  border-radius: 12px;
+  background: #f2f6fc;
+  margin: 17px 0 24px;
+}
+.journeyHead { color:#254f9e; min-height: 36px; }
+.journeyHead a { margin-left:auto; align-self:stretch; padding-left:8px; font-size:13px; }
+.journey ol { padding:0; margin:0; list-style:none; }
+.journey li { align-items:flex-start; gap:9px; }
+.journey li+li { margin-top:6px; }
+.journey li svg { margin-top:4px; color:#6882a4; }
+.journey li strong { color:#233e63; font-weight:700; }
+.journey .serviceName { color:#254f9e; margin:0 3px; }
+.journey small { justify-content:flex-end; margin-top:8px; font-size:11px; }
+.journey small img { height: 15px; width:auto; }
+.postEnd { display:block; padding:0 0 8px; }
+@media (min-width: 761px) {
+  .app:has(.travelPost) { --side:clamp(390px,39vw,570px); }
+}
+@media (max-width: 760px) {
+  aside.expanded:has(.dayhead) {height: 100%; margin-top:0; border-radius:0;}
+  aside:has(.dayhead) .dayhead { padding-bottom: 5px; }
+  .schedule:has(.travelPost) { padding: 14px 18px 22px; }
+  .postStop h2 button {font-size:20px;}
+  .journeyHead {min-height:40px;}
+  .journeyHead a { min-width:60px; }
 }

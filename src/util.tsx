@@ -11,7 +11,7 @@ import {
 } from 'lucide-react'
 import media from './placeMedia.json'
 import { searchLinks } from './rednote.mjs'
-const catalog: Record<string, { image: string; keyword: string }> = media
+const catalog: Record<string, { image: string; keyword: string; lead: string }> = media
 export type Point = { lat: number; lng: number; name: string }
 export type Place = Point & {
   id: string
@@ -21,8 +21,21 @@ export type Place = Point & {
   photo?: number
   suggestion?: boolean
 }
+export type Step = {
+  kind: string
+  minutes: number
+  line?: string
+  from?: string
+  to?: string
+  direction?: string
+  count?: number
+  meters?: number
+  agency?: string
+}
 export type Stop = Place & {
   minutes: number
+  manualMinutes?: boolean
+  guide?: { highlight: string; activity: string; timing: string }
   travel: number
   via: string
   arrival: string
@@ -43,7 +56,7 @@ export type Form = {
 export type Day = Form & {
   stops: Stop[]
   line: number[][]
-  reason: string
+  directions?: Step[][]
   warning: string
   source: string
   ended: string
@@ -183,6 +196,7 @@ export const maps = (p: Point, mode?: string) =>
       ({ Transit: 'transit', Walk: 'walking' }[mode] || 'driving')
     : 'https://www.google.com/maps/search/?api=1&query=' +
       encodeURIComponent(p.name + ' ' + ('region' in p ? p.region : '') + ' Hokkaido')
+export const leadFor = (p: Place) => catalog[p.id]?.lead || ''
 export const photoFor = (p: Place) =>
   catalog[p.id]?.image ?? (p.photo != null ? '/img/' + p.photo + '.jpg' : undefined)
 export function RednoteSearch({ p }: { p: Place }) {

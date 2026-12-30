@@ -30,6 +30,13 @@ test('同时加载的图块共用会话，客户端只接收图片及当前地�
       assert.equal(config.language, 'en-US')
       assert.equal(config.region, 'JP')
       assert.equal(config.mapType, 'roadmap')
+      const hiddenLabels = config.styles
+        .filter((s) => s.elementType === 'labels' && s.stylers.some((v) => v.visibility === 'off'))
+        .map((s) => s.featureType)
+      assert.ok(hiddenLabels.includes('poi'))
+      assert.ok(hiddenLabels.includes('road.local'))
+      assert.ok(hiddenLabels.includes('transit.station.bus'))
+      assert.ok(!hiddenLabels.includes('transit.station.rail'))
       return Response.json({ session: 'session-id', expiry: Date.now() / 1000 + 3600 })
     }
     assert.equal(url.searchParams.get('session'), 'session-id')

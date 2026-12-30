@@ -43,3 +43,22 @@ test('地图标记使用英文名称，并保留未收录的新地点名称', as
   assert.equal(mapName('Hokkaido Jingu'), 'Hokkaido Shrine')
   assert.equal(mapName('My hotel'), 'My hotel')
 })
+
+test('日文地名按编号匹配，清单改名或排序后不串名，新增地点不显示虚构译名', async () => {
+  const { japaneseName } = await import('../src/mapLabels.mjs')
+  for (const place of [...places].reverse()) {
+    assert.match(japaneseName(place), /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u)
+  }
+  const tower = places.find((place) => place.name === 'Sapporo TV Tower')
+  assert.equal(japaneseName({ ...tower, name: 'TV Tower' }), 'さっぽろテレビ塔')
+  assert.equal(japaneseName({ id: 'new', name: tower.name }), '')
+})
+
+test('行程长文中每个内置地点和补充推荐都有中文介绍和本地配图', () => {
+  const ids = [...places.map((p) => p.id), ...Array.from({ length: 7 }, (_, i) => 'extra' + i)]
+  for (const id of ids) {
+    const { lead, image } = media[id]
+    assert.match(lead, /[\p{Script=Han}]{4}/u)
+    assert.ok(read('../public' + image).length > 1000)
+  }
+})

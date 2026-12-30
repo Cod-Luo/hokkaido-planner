@@ -1,3 +1,5 @@
+import media from './placeMedia.json' with { type: 'json' }
+
 // Keep the original Google names for synchronization, the Chinese names for the list,
 // and compact English names for the pins on narrow screens.
 const mapNames = new Map([
@@ -17,3 +19,5 @@ const mapNames = new Map([
 ])
 
 export const mapName = (name) => mapNames.get(name) ?? name
+// Match the local name by place ID so two branches with the same name stay distinct.
+export const japaneseName = (place) => media[place.id]?.ja ?? ''

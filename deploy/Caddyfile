@@ -1,0 +1,20 @@
+{
+	admin off
+	https_port 8443
+	auto_https disable_redirects
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$WEB_HOST} {
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+			disable_http_challenge
+		}
+	}
+	header -Server
+	encode gzip
+	reverse_proxy 127.0.0.1:4174
+}

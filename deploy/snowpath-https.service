@@ -1,0 +1,16 @@
+[Unit]
+Description=Snowpath HTTPS
+After=snowpath-web.service
+Wants=snowpath-web.service
+
+[Service]
+WorkingDirectory=%h/snowpath
+EnvironmentFile=%h/snowpath/hostname.env
+ExecStart=%h/snowpath/runtime/bin/caddy run --config deploy/Caddyfile --adapter caddyfile
+UMask=0077
+NoNewPrivileges=true
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

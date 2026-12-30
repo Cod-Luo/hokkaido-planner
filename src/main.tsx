@@ -23,7 +23,8 @@ import {
 } from './util'
 import { currentPosition, cutoff, departure } from './planning.mjs'
 import MapView from './Map'
-import { mapName } from './mapLabels.mjs'
+import { TravelPost } from './TravelPost'
+import { japaneseName, mapName } from './mapLabels.mjs'
 import {
   Map as MapIcon,
   CalendarDays,
@@ -59,6 +60,11 @@ import './style.css'
 const icon = (busy: boolean) => (busy ? <LoaderCircle className="spin" /> : <Sparkles size={20} />)
 const getData = () => api('trip') as Promise<Trip>
 const point = (p: Point) => ({ name: p.name, lat: p.lat, lng: p.lng })
+const matchesPlace = (p: Place, query: string) =>
+  [p.name, mapName(p.name), japaneseName(p), short(p), cn(p.region), p.note]
+    .join(' ')
+    .toLowerCase()
+    .includes(query.toLowerCase().trim())
 function App() {
   const [trip, setTrip] = useState<Trip>(),
     [error, setError] = useState(''),
@@ -89,6 +95,10 @@ function App() {
     request: '',
     outside: false,
   })
+  const [editingDay, setEditingDay] = useState(false)
+  const schedule = useRef<HTMLElement>(null)
+  const [postPhoto, setPostPhoto] = useState<Place>()
+  const [liveRoute, setLiveRoute] = useState<{ key: string; steps: Day['directions'] }>()
   const [dragTo, setDragTo] = useState(-1)
   const [replan, setReplan] = useState(false),
     [draft, setDraft] = useState<Place>(),
@@ -141,9 +151,7 @@ function App() {
               : filter === 'Visited'
                 ? trip?.visited.includes(p.id)
                 : !trip?.visited.includes(p.id))) &&
-          (p.name + ' ' + mapName(p.name) + ' ' + short(p) + ' ' + cn(p.region) + ' ' + p.note)
-            .toLowerCase()
-            .includes(search.toLowerCase().trim()),
+          matchesPlace(p, search),
       ),
     [all, cat, search, filter, trip],
   )
@@ -190,18 +198,23 @@ function App() {
   const save = async (change: Partial<Trip>) => {
     setTrip(await api('trip', { ...change, rev: data.rev }))
   }
-  const storeDay = async (d: Day, extra: Partial<Trip> = {}) =>
-    save({ days: { ...data.days, [d.date]: d }, ...extra })
+  // Provider steps are for this view only. Saved days use local route suggestions on reopen.
+  const storeDay = async ({ directions, ...d }: Day, extra: Partial<Trip> = {}) => {
+    await save({ days: { ...data.days, [d.date]: d }, ...extra })
+    setLiveRoute({ key: JSON.stringify(d), steps: directions })
+  }
   const select = (p: Place) =>
     run('save', async () => {
       if (ids.length >= 20 && !ids.includes(p.id)) return toast('每天最多选择 20 个地点。')
       await save({ selected: toggle(ids, p.id) })
     })
   const navigate = (name: string) => {
+    if (name === 'Itinerary') schedule.current?.scrollTo(0, 0)
     setPage(name)
+    setEditingDay(false)
     setActive(undefined)
     setModal('')
-    setExpanded(false)
+    setExpanded(name === 'Itinerary')
     setPeek(false)
     setFocus(undefined)
     setHover('')
@@ -299,6 +312,8 @@ function App() {
       if (result.tooLate) return toast('无法在 21:00 前完成，请提前出发或减少地点。')
       if (result.empty) return toast('附近没有合适的地点，请提前出发或更换起点。')
       await storeDay({ ...result, history: completed }, replan ? {} : { selected: [] })
+      if (result.warning && result.source === 'Local' && result.warning.includes('智能规划'))
+        toast('已使用本地规划。')
       setFilter('All places')
       setDate(d)
       navigate('Itinerary')
@@ -306,7 +321,7 @@ function App() {
   const adjust = (stops: Stop[], history = day?.history) =>
     run('route', async () => {
       if (!day) return
-      const updated = await api('route', { ...day, line: [], reason: '', history, stops })
+      const updated = await api('route', { ...day, line: [], history, stops })
       await storeDay(updated)
       setActive(undefined)
     })
@@ -330,6 +345,7 @@ function App() {
   const changeDate = (d: string) => {
     if (d) {
       setDate(d)
+      setEditingDay(false)
       setActive(undefined)
       setFocus(undefined)
     }
@@ -367,6 +383,7 @@ function App() {
     add: '添加地点',
     edit: '编辑备注',
     photo: active ? short(active) : '地点照片',
+    storyPhoto: postPhoto ? short(postPhoto) : '地点照片',
     dates: '全部行程',
   }
 
@@ -385,11 +402,7 @@ function App() {
           ))}
         </nav>
         <div className="right">
-          <span className="clock">
-            <Clock3 />
-            日本时间 {time}
-          </span>
-          <span className="saved" title="数据保存在本地服务器">
+          <span className="saved" title="已保存">
             {busy ? <LoaderCircle className="spin" /> : <CloudCheck />}
             {busy ? '处理中' : '已保存'}
           </span>
@@ -404,7 +417,7 @@ function App() {
             touchStart.current = e.touches[0].clientY
           }}
           onTouchEnd={(e) => {
-            if ((e.target as HTMLElement).closest('.grip')) return
+            if ((e.target as HTMLElement).closest('.grip, .reorder')) return
             const shift = e.changedTouches[0].clientY - touchStart.current
             const scroll = (e.target as HTMLElement).closest('.list')
             if (shift < -55 && !expanded) {
@@ -589,6 +602,12 @@ function App() {
               <section className="intro dayhead">
                 <div className="row">
                   <h1>我的行程</h1>
+                  {day && (
+                    <button className="editDay" onClick={() => setEditingDay(!editingDay)}>
+                      {editingDay ? <Check size={15} /> : <Pencil size={15} />}
+                      {editingDay ? '完成' : '编辑'}
+                    </button>
+                  )}
                   <button className="refresh" onClick={() => setModal('dates')}>
                     <CalendarDays />
                     全部日期
@@ -615,180 +634,204 @@ function App() {
                   </button>
                 </div>
               </section>
-              <section className="list schedule" key={date}>
+              <section ref={schedule} className="list schedule" key={date + String(editingDay) + day?.start}>
                 {day ? (
                   <>
-                    <div className="summary">
-                      <strong>
-                        {day.start} – {day.ended} · {cn(day.mode)}
-                      </strong>
-                      <p>
-                        {day.stops.length} 站 · {cn(day.source)}规划
-                      </p>
-                      {day.reason && <p>{day.reason}</p>}
-                      {day.warning && <p>{day.warning}</p>}
-                      {!!day.over && (
-                        <p className="warn">超时 {day.over} 分钟，建议缩短停留时间或跳过一站。</p>
-                      )}
-                      <p>
-                        {day.line.length ? '实线为道路路线。' : '虚线仅表示游览顺序。'}{' '}
-                        出发前请在谷歌地图确认营业时间和换乘信息。
-                      </p>
-                    </div>
-                    {day.history?.map((p) => (
-                      <p key={p.id}>✓ {short(p)}</p>
-                    ))}
-                    <strong className="start">
-                      {day.start}　{cn(day.origin.name)}
-                    </strong>
-                    {day.stops.map((p, i) => (
-                      <div
-                        key={p.id}
-                        data-stop={i}
-                        className={dragTo === i ? 'targetStop' : ''}
-                        onDragOver={(e) => e.preventDefault()}
-                        onDrop={() => move(drag.current, i)}
-                      >
-                        <div className="travel">
-                          {p.travel} 分钟 · {cn(p.via)}
-                          <a href={maps(p, day.mode)} target="_blank" rel="noreferrer">
-                            <Navigation size={13} />
-                            导航
-                          </a>
-                        </div>
-                        <div
-                          className={'stop ' + (data.visited.includes(p.id) ? 'done' : '')}
-                          draggable
-                          onDragStart={() => (drag.current = i)}
-                          onDragEnd={() => (drag.current = -1)}
-                        >
-                          <button className="stopName" onClick={() => show(p)}>
-                            <b>{i + 1}</b>
-                            <div>
-                              <strong>{short(p)}</strong>
-                              <span>
-                                {p.arrival} – {p.depart} {p.suggestion ? '· 推荐' : ''}
-                              </span>
-                            </div>
-                            <span
-                              className="reorder"
-                              title="拖动调整顺序"
-                              onClick={(e) => e.stopPropagation()}
-                              onTouchEnd={(e) => e.stopPropagation()}
-                              onPointerDown={(e) => {
-                                if (e.pointerType === 'mouse') return
-                                e.stopPropagation()
-                                e.currentTarget.setPointerCapture(e.pointerId)
-                                drag.current = i
-                                setDragTo(i)
-                              }}
-                              onPointerMove={(e) => {
-                                if (e.pointerType === 'mouse' || drag.current !== i) return
-                                const list = e.currentTarget.closest('.schedule')
-                                if (list) {
-                                  const rect = list.getBoundingClientRect()
-                                  if (e.clientY < rect.top + 40) list.scrollTop -= 12
-                                  else if (e.clientY > rect.bottom - 40) list.scrollTop += 12
-                                }
-                                const over = document
-                                  .elementFromPoint(e.clientX, e.clientY)
-                                  ?.closest('[data-stop]')
-                                  ?.getAttribute('data-stop')
-                                if (over != null) setDragTo(Number(over))
-                              }}
-                              onPointerUp={(e) => {
-                                if (e.pointerType === 'mouse') return
-                                move(i, dragTo)
-                                drag.current = -1
-                                setDragTo(-1)
-                              }}
-                              onPointerCancel={() => {
-                                drag.current = -1
-                                setDragTo(-1)
-                              }}
-                            >
-                              <GripVertical size={18} />
-                            </span>
-                          </button>
-                          <div className="row stopActions">
-                            <button
-                              aria-label="上移"
-                              title="上移"
-                              disabled={!i}
-                              onClick={() => move(i, i - 1)}
-                            >
-                              <ChevronUp />
-                            </button>
-                            <button
-                              aria-label="下移"
-                              title="下移"
-                              disabled={i === day.stops.length - 1}
-                              onClick={() => move(i, i + 1)}
-                            >
-                              <ChevronDown />
-                            </button>
-                            <label>
-                              <select
-                                aria-label="停留时间"
-                                value={p.minutes}
-                                onChange={(e) =>
-                                  adjust(
-                                    day.stops.map((x) =>
-                                      x.id === p.id ? { ...x, minutes: +e.target.value } : x,
-                                    ),
-                                  )
-                                }
-                              >
-                                {[...new Set([10, 15, 20, 30, 45, 60, 75, 90, 120, 150, 180, p.minutes])]
-                                  .sort((a, b) => a - b)
-                                  .map((t) => (
-                                    <option key={t} value={t}>
-                                      {t} 分钟
-                                    </option>
-                                  ))}
-                              </select>
-                            </label>
-                            <button onClick={() => addVisit(p)}>
-                              {data.visited.includes(p.id) ? '撤销' : '已去'}
-                            </button>
-                            <button onClick={() => adjust(day.stops.filter((x) => x.id !== p.id))}>
-                              跳过
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                    {day.finish && (
+                    {!editingDay ? (
+                      <TravelPost
+                        day={day}
+                        visited={data.visited}
+                        edits={data.edits}
+                        show={show}
+                        viewPhoto={(p) => {
+                          setPostPhoto(p)
+                          setModal('storyPhoto')
+                        }}
+                        steps={liveRoute?.key === JSON.stringify(day) ? liveRoute?.steps : undefined}
+                      />
+                    ) : (
                       <>
-                        <div className="travel">
-                          {day.lastLeg} 分钟 · {cn(day.finishVia)}
-                          <a href={maps(day.finish, day.mode)} target="_blank" rel="noreferrer">
-                            导航
-                          </a>
+                        <div className="summary">
+                          <strong>
+                            {day.start} – {day.ended} · {day.stops.length} 站
+                          </strong>
+                          {!!day.over && <p className="warn">超时 {day.over} 分钟，可调整停留时间。</p>}
                         </div>
-                        <b>
-                          {day.ended}　{cn(day.finish.name)}
-                        </b>
+                        {day.history?.map((p) => (
+                          <p key={p.id}>✓ {short(p)}</p>
+                        ))}
+                        <strong className="start">
+                          {day.start}　{cn(day.origin.name)}
+                        </strong>
+                        {day.stops.map((p, i) => (
+                          <div
+                            key={p.id}
+                            data-stop={i}
+                            className={dragTo === i ? 'targetStop' : ''}
+                            onDragOver={(e) => e.preventDefault()}
+                            onDrop={() => move(drag.current, i)}
+                          >
+                            <div className="travel">
+                              {p.travel} 分钟 · {cn(p.via)}
+                              <a href={maps(p, day.mode)} target="_blank" rel="noreferrer">
+                                <Navigation size={13} />
+                                导航
+                              </a>
+                            </div>
+                            <div
+                              className={'stop ' + (data.visited.includes(p.id) ? 'done' : '')}
+                              draggable
+                              onDragStart={() => (drag.current = i)}
+                              onDragEnd={() => (drag.current = -1)}
+                            >
+                              <button className="stopName" onClick={() => show(p)}>
+                                <b>{i + 1}</b>
+                                <div>
+                                  <strong>{short(p)}</strong>
+                                  <span>
+                                    {p.arrival} – {p.depart} {p.suggestion ? '· 推荐' : ''}
+                                  </span>
+                                </div>
+                                <span
+                                  className="reorder"
+                                  title="拖动调整顺序"
+                                  onClick={(e) => e.stopPropagation()}
+                                  onTouchEnd={(e) => e.stopPropagation()}
+                                  onPointerDown={(e) => {
+                                    if (e.pointerType === 'mouse') return
+                                    e.stopPropagation()
+                                    e.currentTarget.setPointerCapture(e.pointerId)
+                                    drag.current = i
+                                    setDragTo(i)
+                                  }}
+                                  onPointerMove={(e) => {
+                                    if (e.pointerType === 'mouse' || drag.current !== i) return
+                                    const list = e.currentTarget.closest('.schedule')
+                                    if (list) {
+                                      const rect = list.getBoundingClientRect()
+                                      if (e.clientY < rect.top + 40) list.scrollTop -= 12
+                                      else if (e.clientY > rect.bottom - 40) list.scrollTop += 12
+                                    }
+                                    const over = document
+                                      .elementFromPoint(e.clientX, e.clientY)
+                                      ?.closest('[data-stop]')
+                                      ?.getAttribute('data-stop')
+                                    if (over != null) setDragTo(Number(over))
+                                  }}
+                                  onPointerUp={(e) => {
+                                    if (e.pointerType === 'mouse') return
+                                    move(i, dragTo)
+                                    drag.current = -1
+                                    setDragTo(-1)
+                                  }}
+                                  onPointerCancel={() => {
+                                    drag.current = -1
+                                    setDragTo(-1)
+                                  }}
+                                >
+                                  <GripVertical size={18} />
+                                </span>
+                              </button>
+                              <div className="row stopActions">
+                                <button
+                                  aria-label="上移"
+                                  title="上移"
+                                  disabled={!i}
+                                  onClick={() => move(i, i - 1)}
+                                >
+                                  <ChevronUp />
+                                </button>
+                                <button
+                                  aria-label="下移"
+                                  title="下移"
+                                  disabled={i === day.stops.length - 1}
+                                  onClick={() => move(i, i + 1)}
+                                >
+                                  <ChevronDown />
+                                </button>
+                                <label>
+                                  <select
+                                    aria-label="停留时间"
+                                    value={p.minutes}
+                                    onChange={(e) =>
+                                      adjust(
+                                        day.stops.map((x) =>
+                                          x.id === p.id
+                                            ? { ...x, minutes: +e.target.value, manualMinutes: true }
+                                            : x,
+                                        ),
+                                      )
+                                    }
+                                  >
+                                    {[
+                                      ...new Set([
+                                        10,
+                                        15,
+                                        20,
+                                        30,
+                                        45,
+                                        60,
+                                        75,
+                                        90,
+                                        120,
+                                        150,
+                                        180,
+                                        p.minutes,
+                                      ]),
+                                    ]
+                                      .sort((a, b) => a - b)
+                                      .map((t) => (
+                                        <option key={t} value={t}>
+                                          {t} 分钟
+                                        </option>
+                                      ))}
+                                  </select>
+                                </label>
+                                <button onClick={() => addVisit(p)}>
+                                  {data.visited.includes(p.id) ? '撤销' : '已去'}
+                                </button>
+                                <button onClick={() => adjust(day.stops.filter((x) => x.id !== p.id))}>
+                                  跳过
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                        {day.finish && (
+                          <>
+                            <div className="travel">
+                              {day.lastLeg} 分钟 · {cn(day.finishVia)}
+                              <a href={maps(day.finish, day.mode)} target="_blank" rel="noreferrer">
+                                导航
+                              </a>
+                            </div>
+                            <b>
+                              {day.ended}　{cn(day.finish.name)}
+                            </b>
+                          </>
+                        )}
                       </>
                     )}
                     <button className="secondary" onClick={() => navigate('Explore')}>
                       <Plus size={17} />
                       从地图添加地点
                     </button>
-                    <button
-                      className="removeDay"
-                      onClick={() => {
-                        if (confirm('要删除' + formatDate(date) + '的行程吗？收藏地点会保留。'))
-                          run('save', async () => {
-                            const days = { ...data.days }
-                            delete days[date]
-                            await save({ days })
-                          })
-                      }}
-                    >
-                      <Trash2 size={15} />
-                      删除当天行程
-                    </button>
+                    {editingDay && (
+                      <button
+                        className="removeDay"
+                        onClick={() => {
+                          if (confirm('要删除' + formatDate(date) + '的行程吗？收藏地点会保留。'))
+                            run('save', async () => {
+                              const days = { ...data.days }
+                              delete days[date]
+                              await save({ days })
+                            })
+                        }}
+                      >
+                        <Trash2 size={15} />
+                        删除当天行程
+                      </button>
+                    )}
                   </>
                 ) : (
                   <div className="empty">
@@ -864,7 +907,12 @@ function App() {
                 </span>
               </button>
             )}
-            <h2>{short(active)}</h2>
+            <h2 lang={japaneseName(active) ? 'en' : undefined}>{mapName(active.name)}</h2>
+            {japaneseName(active) && (
+              <div className="localName" lang="ja">
+                {japaneseName(active)}
+              </div>
+            )}
             <p lang="zh-Hans">{active.note}</p>
             <RednoteSearch p={active} />
             <div className="row">
@@ -887,7 +935,6 @@ function App() {
                     const u = await api('route', {
                       ...day,
                       line: [],
-                      reason: '',
                       stops: [...day.stops, { ...active, minutes: 45 }],
                     })
                     await storeDay(u)
@@ -926,6 +973,9 @@ function App() {
                 <X />
               </button>
             </div>
+            {modal === 'storyPhoto' && postPhoto && (
+              <img className="fullPhoto" src={photoFor(postPhoto)} alt={short(postPhoto)} />
+            )}
             {modal === 'photo' && active && (
               <img className="fullPhoto" src={photoFor(active)} alt={short(active)} />
             )}
@@ -1121,11 +1171,7 @@ function App() {
                   onChange={(e) => setPlaceQuery(e.target.value)}
                 />
                 {all
-                  .filter((p) =>
-                    (p.name + mapName(p.name) + short(p) + cn(p.region) + p.note)
-                      .toLowerCase()
-                      .includes(placeQuery.toLowerCase()),
-                  )
+                  .filter((p) => matchesPlace(p, placeQuery))
                   .map((p) => (
                     <button
                       className="item"
@@ -1143,10 +1189,6 @@ function App() {
             )}
             {modal === 'planner' && (
               <>
-                <p className="muted">
-                  {form.date === today() ? '今天' : form.date === date && isPlan ? '所选日期' : '明天'} ·
-                  日本时间 21:00 前结束
-                </p>
                 <fieldset className="planFields" disabled={!!busy}>
                   <div className="departure">
                     <label htmlFor="startTime">出发时间</label>
@@ -1249,10 +1291,6 @@ function App() {
                     </label>
                   )}
                 </fieldset>
-                <p>
-                  {data.api.google ? '优先使用谷歌路线查询公共交通耗时。' : '公共交通耗时为估算值。'}
-                  出发前请确认车次和营业时间。
-                </p>
                 <button
                   className="primary"
                   disabled={!form.start || form.start >= cutoff || !!busy}

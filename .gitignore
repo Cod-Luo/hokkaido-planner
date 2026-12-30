@@ -5,6 +5,10 @@ data
 *.log
 .DS_Store
 .env.*
+web.env
+hostname.env
+access.url*
+手机访问.html
 !.env.example
 *.local
 .npmrc
