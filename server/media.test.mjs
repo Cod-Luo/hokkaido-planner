@@ -62,3 +62,17 @@ test('行程长文中每个内置地点和补充推荐都有中文介绍和本�
     assert.ok(read('../public' + image).length > 1000)
   }
 })
+
+test('站前灯光秀、T38 和摩天轮使用各自的场馆照片及来源', () => {
+  const credits = read('../public/photos.html').toString()
+  for (const [name, file] of [
+    ['Sapporo Station', 'station-lights.webp'],
+    ['JR Tower Observatory T38', 't38-view.jpg'],
+    ['Ferris Wheel nORIA', 'noria.jpg'],
+  ]) {
+    const entry = media[places.find((place) => place.name === name).id]
+    assert.equal(entry.image, '/img/' + file)
+    assert.ok(credits.includes('src="' + entry.image + '"><a href="https://'))
+    if (name === 'Sapporo Station') assert.match(entry.title, /南口灯光秀/)
+  }
+})

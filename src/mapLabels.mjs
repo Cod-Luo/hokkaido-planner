@@ -3,6 +3,7 @@ import media from './placeMedia.json' with { type: 'json' }
 // Keep the original Google names for synchronization, the Chinese names for the list,
 // and compact English names for the pins on narrow screens.
 const mapNames = new Map([
+  ['Sapporo Station', 'Sapporo Station · Winter Lights'],
   ['Hokkaido Jingu', 'Hokkaido Shrine'],
   ['Mt. Moiwa Summit Observation Deck', 'Mt. Moiwa Observatory'],
   ['KINOTOYA BAKE POLE TOWN', 'Kinotoya Bake · Pole Town'],

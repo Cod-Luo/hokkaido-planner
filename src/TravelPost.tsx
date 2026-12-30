@@ -1,3 +1,4 @@
+import { PlaceSource } from './PlaceSource'
 import { useState } from 'react'
 import {
   Footprints,
@@ -33,6 +34,8 @@ function Arrival({
   mode: string
   steps?: Step[]
 }) {
+  if (!Number.isFinite(from.lat) || !Number.isFinite(to.lat))
+    return <section className="journey">交通约 {minutes} 分钟</section>
   const live = !!steps?.length
   const suggestion = live ? null : localJourney(from, to, mode)
   const duration = suggestion?.minutes ?? minutes
@@ -189,13 +192,16 @@ export function TravelPost({
                 {short(p)}
               </button>
             </h2>
+            {!!p.wait && <div className="postTime">提前到达，可自由活动 {p.wait} 分钟</div>}
             <div className="postTime">
+              {p.meal === 'lunch' ? '午餐 · ' : p.meal === 'dinner' ? '晚餐 · ' : ''}
               {p.arrival} – {p.depart}　·　停留 {p.minutes} 分钟{' '}
               {visited.includes(p.id) && <b>已去过</b>}
             </div>
             <p>{guide || lead + detail || cn(p.region) + ' · ' + cn(p.cat)}</p>
             {guide && edits[p.id] && detail && <p>我的备注 · {detail}</p>}
             <StopPhoto place={p} open={() => viewPhoto(p)} />
+            <PlaceSource place={p} />
             {next && (
               <Arrival from={p} to={next} minutes={next.travel} mode={day.mode} steps={steps?.[i + 1]} />
             )}

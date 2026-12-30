@@ -3,7 +3,7 @@ import CoreImage
 import AppKit
 
 // Generate the QR code on the Mac. The private invitation never goes to a QR service.
-guard let link = readLine(), link.range(of: #"^https://[a-z0-9-]+\.[0-9-]+\.sslip\.io/join#invite=[a-f0-9]{64}$"#, options: .regularExpression) != nil else {
+guard let link = readLine(), link.range(of: #"^https://travel\.codyluo\.com/join#invite=[a-f0-9]{64}$"#, options: .regularExpression) != nil else {
     print("暂时无法获取链接，请确认云端服务已启动后再试。")
     exit(1)
 }
@@ -24,7 +24,7 @@ main{text-align:center;background:white;max-width:410px;width:94%;padding:32px 2
 p{margin:6px 0;color:#486078}img{display:block;margin:25px auto;width:78%;image-rendering:pixelated}
 a{display:block;text-decoration:none;padding:12px;background:#2056c8;color:white;border-radius:14px;font-weight:600}
 small{display:block;line-height:1.6;color:#596b80;margin-top:16px}
-</style><main><h1>北海道之旅</h1><p>用 iPhone 相机扫码，在 Safari 中打开</p>
+</style><main><h1>北海道之旅</h1><p>travel.codyluo.com</p><p>用 iPhone 相机扫码，在 Safari 中打开</p>
 <img src="data:image/png;base64,\(png.base64EncodedString())" alt="私人行程二维码">
 <a href="\(link)" rel="noreferrer">在这台设备打开行程</a>
 <small>请勿分享二维码或链接，持有者可以查看并编辑行程。<br>请保存此页面，仅在自己的设备上使用。</small></main></html>

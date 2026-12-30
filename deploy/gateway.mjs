@@ -30,7 +30,13 @@ if (secret) {
 
 // Separate the private invitation from the browser session.
 // The long-lived API credential is added only on the loopback connection.
-export function createGateway(tripKey, port = 4173, invite = token(), session = token()) {
+export function createGateway(
+  tripKey,
+  port = 4173,
+  invite = token(),
+  session = token(),
+  publicTrip = false,
+) {
   if (!tripKey || tripKey.length < 24) throw Error('Missing trip credential')
   if (![invite, session].every((v) => /^[0-9a-f]{64}$/.test(v)) || invite === session)
     throw Error('Invalid access settings')
@@ -51,6 +57,11 @@ export function createGateway(tripKey, port = 4173, invite = token(), session = 
     if (!/^\/(?!\/)/.test(req.url)) return end(400)
     const path = req.url.split('?')[0]
     if (req.method === 'POST' && req.headers.origin !== 'https://' + hostname) return end(403)
+    if (publicTrip && path === '/join') {
+      res.setHeader('Location', '/')
+      return end(303)
+    }
+    if (publicTrip && path === '/unlock') return end(404)
     if (path === '/unlock' && req.method === 'POST') {
       if (!matches(req.headers.authorization, 'Bearer ' + invite)) return end(401)
       res.setHeader(
@@ -60,7 +71,7 @@ export function createGateway(tripKey, port = 4173, invite = token(), session = 
       return end(204)
     }
     const cookie = req.headers.cookie?.split(/;\s*/).find((s) => s.startsWith('__Host-snowpath='))
-    if (path === '/join' || !matches(cookie, '__Host-snowpath=' + session)) {
+    if (!publicTrip && (path === '/join' || !matches(cookie, '__Host-snowpath=' + session))) {
       if (!['/', '/join'].includes(path) || req.method === 'POST') return end(401)
       res.setHeader(
         'Content-Security-Policy',
@@ -75,6 +86,12 @@ export function createGateway(tripKey, port = 4173, invite = token(), session = 
       (req.headers['content-type'] !== 'application/json' || !path.startsWith('/api/'))
     )
       return end(403)
+    if (
+      publicTrip &&
+      req.method === 'POST' &&
+      !['/api/trip', '/api/route', '/api/plan', '/api/refresh'].includes(path)
+    )
+      return end(404)
     const headers = { authorization: 'Bearer ' + tripKey }
     if (req.method === 'POST') headers['content-type'] = 'application/json'
     const upstream = request(
@@ -100,7 +117,7 @@ export function createGateway(tripKey, port = 4173, invite = token(), session = 
     activate(host) {
       if (hostname || !/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(host)) throw Error('Invalid gateway host')
       hostname = host
-      return 'https://' + host + '/join#invite=' + invite
+      return 'https://' + host + (publicTrip ? '/' : '/join#invite=' + invite)
     },
   }
 }

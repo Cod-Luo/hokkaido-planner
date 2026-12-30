@@ -118,7 +118,9 @@ export default function MapView(props: Props) {
       animate: false,
     })
   }
-  const { day, focus, active, region, gps, places, selected, visited, hover } = props
+  const { focus, active, region, gps, places, selected, visited, hover } = props
+  const day =
+    style !== 'google' && props.day?.stops.some((p) => p.id.startsWith('gp:')) ? undefined : props.day
   useEffect(() => {
     if (day) fit([day.origin, ...day.stops, ...(day.finish ? [day.finish] : [])])
     else if (region === 'Sapporo') map.current!.setView(city, 14.25)
@@ -132,7 +134,7 @@ export default function MapView(props: Props) {
     }
   }, [props.filterKey])
   useEffect(() => {
-    if (focus)
+    if (focus && !(active?.info && style !== 'google'))
       map.current!.setView(
         [focus.lat, focus.lng],
         Math.max(active && !day ? 17 : 14, map.current!.getZoom()),
@@ -216,9 +218,7 @@ export default function MapView(props: Props) {
           !!src &&
           !isRoute &&
           num === 1 &&
-          (lit ||
-            (m.getZoom() >= 12 &&
-              (p.cat === 'Sights' || p.cat === 'Nature' || m.getZoom() >= 15)))
+          (lit || (m.getZoom() >= 12 && (p.cat === 'Sights' || p.cat === 'Nature' || m.getZoom() >= 15)))
         const title = mapName(p.name)
         const local = japaneseName(p)
         const description = [title, local, num > 1 ? num + ' nearby places' : '']

@@ -1,19 +1,24 @@
-import {
-  Landmark,
-  Search,
-  ExternalLink,
-  Trees,
-  Utensils,
-  Coffee,
-  ShoppingBag,
-  Snowflake,
-  MapPin,
-} from 'lucide-react'
+import { Landmark, Search, Trees, Utensils, Coffee, ShoppingBag, Snowflake, MapPin } from 'lucide-react'
 import media from './placeMedia.json'
 import { searchLinks } from './rednote.mjs'
-const catalog: Record<string, { image: string; keyword: string; lead: string }> = media
+const catalog: Record<string, { title?: string; image: string; keyword: string; lead: string }> = media
 export type Point = { lat: number; lng: number; name: string }
+type Attribution = { name: string; url: string }
+export type PlaceView = Point & {
+  info: {
+    rating?: number
+    count?: number
+    maxYen?: number
+    detour?: number
+    hours: { current: boolean; windows: [number, number][] }
+    photo?: string
+    credits?: Attribution[]
+    authors?: Attribution[]
+  }
+}
 export type Place = Point & {
+  lookup?: string
+  info?: PlaceView['info']
   id: string
   note: string
   region: string
@@ -37,6 +42,8 @@ export type Stop = Place & {
   manualMinutes?: boolean
   guide?: { highlight: string; activity: string; timing: string }
   travel: number
+  wait?: number
+  meal?: 'lunch' | 'dinner' | 'none'
   via: string
   arrival: string
   depart: string
@@ -74,7 +81,7 @@ export type Trip = {
   edits: Record<string, string>
   custom?: Place[]
   synced: number
-  api: { model: string; ai: boolean; google: boolean; original: string }
+  api: { shared?: boolean; model: string; ai: boolean; google: boolean; original: string }
 }
 export const cats: Record<string, [typeof Landmark, string, string]> = {
   Sights: [Landmark, '#6251d9', 'Sightseeing'],
@@ -172,7 +179,7 @@ const labels: Record<string, string> = {
   'Hoheikyo Onsen': '丰平峡温泉',
 }
 export const cn = (text = '') => (Object.hasOwn(labels, text) ? labels[text] : text)
-export const short = (p: Place) => cn(p.name)
+export const short = (p: Place) => catalog[p.id]?.title || cn(p.name)
 export const zh = (p: Place) => p.note?.split('｜').slice(1).join('｜') || p.note || cn(p.region)
 export const now = () => new Date(Date.now() + 9 * 3600000).toISOString()
 export const today = () => now().slice(0, 10)
@@ -186,19 +193,31 @@ export const formatDate = (d: string) =>
   })
 export const toggle = (arr: string[], id: string) =>
   arr.includes(id) ? arr.filter((x) => x !== id) : [...arr, id]
-export const maps = (p: Point, mode?: string) =>
-  mode
+export const maps = (p: Point, mode?: string) => {
+  if ('id' in p && typeof p.id === 'string' && p.id.startsWith('gp:')) {
+    const id = encodeURIComponent(p.id.slice(3))
+    const name = encodeURIComponent(p.name)
+    return mode
+      ? 'https://www.google.com/maps/dir/?api=1&destination=' +
+          name +
+          '&destination_place_id=' +
+          id +
+          '&travelmode=transit'
+      : 'https://www.google.com/maps/search/?api=1&query=' + name + '&query_place_id=' + id
+  }
+  return mode
     ? 'https://www.google.com/maps/dir/?api=1&destination=' +
-      p.lat +
-      ',' +
-      p.lng +
-      '&travelmode=' +
-      ({ Transit: 'transit', Walk: 'walking' }[mode] || 'driving')
+        p.lat +
+        ',' +
+        p.lng +
+        '&travelmode=' +
+        ({ Transit: 'transit', Walk: 'walking' }[mode] || 'driving')
     : 'https://www.google.com/maps/search/?api=1&query=' +
-      encodeURIComponent(p.name + ' ' + ('region' in p ? p.region : '') + ' Hokkaido')
+        encodeURIComponent(p.name + ' ' + ('region' in p ? p.region : '') + ' Hokkaido')
+}
 export const leadFor = (p: Place) => catalog[p.id]?.lead || ''
 export const photoFor = (p: Place) =>
-  catalog[p.id]?.image ?? (p.photo != null ? '/img/' + p.photo + '.jpg' : undefined)
+  p.info?.photo ?? catalog[p.id]?.image ?? (p.photo != null ? '/img/' + p.photo + '.jpg' : undefined)
 export function RednoteSearch({ p }: { p: Place }) {
   const keyword = catalog[p.id]?.keyword || short(p)
   const links = searchLinks(keyword)
@@ -217,11 +236,6 @@ export function RednoteSearch({ p }: { p: Place }) {
         <span>小红书搜索</span>
         <span className="redTerm">{keyword}</span>
       </a>
-      {mobile && (
-        <a className="redWeb" href={links.web} target="_blank" rel="noreferrer">
-          网页版 <ExternalLink size={14} />
-        </a>
-      )}
     </div>
   )
 }

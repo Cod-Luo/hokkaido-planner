@@ -1360,6 +1360,7 @@ h2 {
   aside.peek .chips,
   aside.peek .list,
   aside.peek .selection,
+  aside.peek .nextRequest,
   aside.peek .daybar {
     display: none;
   }
@@ -1825,15 +1826,9 @@ h2 {
   border-left: 1px solid #f6c8d4;
   padding-left: 10px;
 }
-.redSearch:hover,
-.redWeb:hover {
+.redSearch:hover {
   background: #ffe5eb;
   color: #a01334;
-}
-.redWeb {
-  border: 1px solid var(--border);
-  color: #455770;
-  flex: none;
 }
 .details p {
   margin-bottom: 14px;
@@ -2296,6 +2291,18 @@ h2 {
 .journey small { justify-content:flex-end; margin-top:8px; font-size:11px; }
 .journey small img { height: 15px; width:auto; }
 .postEnd { display:block; padding:0 0 8px; }
+.foot:has(.nextRequest) { padding-top: 10px; }
+.foot .nextRequest {
+  margin: 0 0 9px;
+  padding: 9px 12px;
+  line-height: 1.4;
+  font-size: 16px;
+  font-weight: 500;
+  resize: none;
+  border-radius: 12px;
+}
+.nextRequest::placeholder { color: var(--soft); }
+.nextRequest:focus { outline: 2px solid var(--blue); outline-offset: -1px; }
 @media (min-width: 761px) {
   .app:has(.travelPost) { --side:clamp(390px,39vw,570px); }
 }
@@ -2307,3 +2314,20 @@ h2 {
   .journeyHead {min-height:40px;}
   .journeyHead a { min-width:60px; }
 }
+.placeSource {
+  margin: 8px 0 14px;
+  color: #536278;
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.placeFacts, .placeByline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 10px;
+}
+.placeFacts strong { color: #915500; }
+.placeByline { margin-top: 4px; }
+.placeByline img { height: 16px; width: auto; }
+.placeByline a { font-size: 12px; min-height: 24px; }

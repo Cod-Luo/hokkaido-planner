@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   type Point,
+  type PlaceView,
   type Day,
   type Trip,
   type Form,
@@ -23,6 +24,7 @@ import {
 } from './util'
 import { currentPosition, cutoff, departure } from './planning.mjs'
 import MapView from './Map'
+import { PlaceSource } from './PlaceSource'
 import { TravelPost } from './TravelPost'
 import { japaneseName, mapName } from './mapLabels.mjs'
 import {
@@ -96,6 +98,8 @@ function App() {
     outside: false,
   })
   const [editingDay, setEditingDay] = useState(false)
+  const [nextRequest, setNextRequest] = useState({ date: '', text: '' })
+  const comment = nextRequest.date === date ? nextRequest.text : ''
   const schedule = useRef<HTMLElement>(null)
   const [postPhoto, setPostPhoto] = useState<Place>()
   const [liveRoute, setLiveRoute] = useState<{ key: string; steps: Day['directions'] }>()
@@ -155,7 +159,30 @@ function App() {
       ),
     [all, cat, search, filter, trip],
   )
-  const day = trip?.days[date]
+  // Only load details for places on the day being viewed, never on background polls.
+  const rawDay = trip?.days[date]
+  const [views, setViews] = useState<Record<string, PlaceView>>({})
+  const loadingPlaces = useRef(new Set<string>())
+  const day = useMemo(() => {
+    if (!rawDay) return undefined
+    if (!rawDay.stops.some((p) => p.id.startsWith('gp:'))) return rawDay
+    return { ...rawDay, stops: rawDay.stops.map((p) => ({ ...p, ...views[date + p.id] })) }
+  }, [rawDay, date, views])
+  const missing = day?.stops.some((p) => !Number.isFinite(p.lat))
+  useEffect(() => {
+    if (!rawDay || page !== 'Itinerary') return
+    for (const p of rawDay.stops) {
+      const key = date + p.id
+      if (!p.id.startsWith('gp:') || views[key] || loadingPlaces.current.has(key)) continue
+      loadingPlaces.current.add(key)
+      api('place?' + new URLSearchParams({ date, id: p.id }))
+        .then((view: PlaceView) => {
+          setViews((prev) => ({ ...prev, [key]: view }))
+        })
+        .catch(() => toast('部分地点信息暂时无法加载，可点击地点打开谷歌地图。'))
+        .finally(() => loadingPlaces.current.delete(key))
+    }
+  }, [rawDay, page, date, views])
   async function run(label: string, fn: () => Promise<void>) {
     if (lock.current) return
     lock.current = true
@@ -196,12 +223,19 @@ function App() {
     ids = data.selected,
     chosen = ids.map((id) => all.find((p) => p.id === id)).filter(Boolean) as Place[]
   const save = async (change: Partial<Trip>) => {
-    setTrip(await api('trip', { ...change, rev: data.rev }))
+    const saved = await api('trip', { ...change, rev: data.rev })
+    setTrip(saved)
+    return saved as Trip
   }
   // Provider steps are for this view only. Saved days use local route suggestions on reopen.
   const storeDay = async ({ directions, ...d }: Day, extra: Partial<Trip> = {}) => {
-    await save({ days: { ...data.days, [d.date]: d }, ...extra })
-    setLiveRoute({ key: JSON.stringify(d), steps: directions })
+    const saved = await save({ days: { ...data.days, [d.date]: d }, ...extra })
+    const fresh: Record<string, PlaceView> = {}
+    for (const p of d.stops)
+      if (p.info && p.id.startsWith('gp:') && p.info.credits)
+        fresh[d.date + p.id] = { ...point(p), info: p.info }
+    if (Object.keys(fresh).length) setViews((prev) => ({ ...prev, ...fresh }))
+    setLiveRoute({ key: JSON.stringify(saved.days[d.date]), steps: directions })
   }
   const select = (p: Place) =>
     run('save', async () => {
@@ -221,7 +255,7 @@ function App() {
   }
   const show = (p: Place) => {
     setActive(p)
-    setFocus(point(p))
+    if (Number.isFinite(p.lat)) setFocus(point(p))
     setEdit(p.note)
     setExpanded(false)
     setPeek(false)
@@ -309,15 +343,33 @@ function App() {
         retained: replan ? targets : [],
         exclude: completed.map((x) => x.id),
       })
+      if (result.error) return toast(result.error)
       if (result.tooLate) return toast('无法在 21:00 前完成，请提前出发或减少地点。')
       if (result.empty) return toast('附近没有合适的地点，请提前出发或更换起点。')
       await storeDay({ ...result, history: completed }, replan ? {} : { selected: [] })
+      setNextRequest({ date: '', text: '' })
       if (result.warning && result.source === 'Local' && result.warning.includes('智能规划'))
         toast('已使用本地规划。')
       setFilter('All places')
       setDate(d)
       navigate('Itinerary')
     })
+  const regenerate = () => {
+    if (!day || !comment.trim()) return startPlanner(!!day)
+    if (!data.api.ai) return toast('请先配置 AI 服务，原行程已保留。')
+    run('revise', async () => {
+      const result = await api('plan', {
+        action: 'revise',
+        rev: data.rev,
+        date,
+        comment: comment.trim(),
+      })
+      await storeDay(result)
+      setNextRequest({ date: '', text: '' })
+      schedule.current?.scrollTo(0, 0)
+      toast('已按要求重新规划')
+    })
+  }
   const adjust = (stops: Stop[], history = day?.history) =>
     run('route', async () => {
       if (!day) return
@@ -387,7 +439,10 @@ function App() {
     dates: '全部行程',
   }
 
-  const addVisit = (p: Place) => run('save', async () => save({ visited: toggle(data.visited, p.id) }))
+  const addVisit = (p: Place) =>
+    run('save', async () => {
+      await save({ visited: toggle(data.visited, p.id) })
+    })
   return (
     <div className="app">
       <header>
@@ -417,7 +472,7 @@ function App() {
             touchStart.current = e.touches[0].clientY
           }}
           onTouchEnd={(e) => {
-            if ((e.target as HTMLElement).closest('.grip, .reorder')) return
+            if ((e.target as HTMLElement).closest('.grip, .reorder, textarea')) return
             const shift = e.changedTouches[0].clientY - touchStart.current
             const scroll = (e.target as HTMLElement).closest('.list')
             if (shift < -55 && !expanded) {
@@ -634,7 +689,11 @@ function App() {
                   </button>
                 </div>
               </section>
-              <section ref={schedule} className="list schedule" key={date + String(editingDay) + day?.start}>
+              <section
+                ref={schedule}
+                className="list schedule"
+                key={date + String(editingDay) + day?.start}
+              >
                 {day ? (
                   <>
                     {!editingDay ? (
@@ -647,7 +706,7 @@ function App() {
                           setPostPhoto(p)
                           setModal('storyPhoto')
                         }}
-                        steps={liveRoute?.key === JSON.stringify(day) ? liveRoute?.steps : undefined}
+                        steps={liveRoute?.key === JSON.stringify(rawDay) ? liveRoute?.steps : undefined}
                       />
                     ) : (
                       <>
@@ -841,9 +900,21 @@ function App() {
                 )}
               </section>
               <div className="foot">
-                <button className="primary" onClick={() => startPlanner(!!day)}>
+                {day && (
+                  <textarea
+                    className="nextRequest"
+                    aria-label="本次重新规划的要求"
+                    placeholder="例如，午餐想吃汉堡，找一家顺路的店"
+                    rows={2}
+                    maxLength={600}
+                    value={comment}
+                    disabled={!!busy}
+                    onChange={(e) => setNextRequest({ date, text: e.target.value })}
+                  />
+                )}
+                <button className="primary" disabled={!!busy} onClick={regenerate}>
                   {icon(!!busy)}
-                  {day ? '重新规划' : '规划行程'}
+                  {busy === 'revise' ? '正在重新规划…' : day ? '重新规划' : '规划行程'}
                 </button>
               </div>
             </>
@@ -859,7 +930,7 @@ function App() {
           hover={hover}
           gps={gps}
           focus={focus}
-          day={isPlan ? day : undefined}
+          day={isPlan && !missing ? day : undefined}
           region={region}
           regions={regions}
           onRegion={(r) => {
@@ -907,6 +978,7 @@ function App() {
                 </span>
               </button>
             )}
+            <PlaceSource place={active} />
             <h2 lang={japaneseName(active) ? 'en' : undefined}>{mapName(active.name)}</h2>
             {japaneseName(active) && (
               <div className="localName" lang="ja">
@@ -974,10 +1046,16 @@ function App() {
               </button>
             </div>
             {modal === 'storyPhoto' && postPhoto && (
-              <img className="fullPhoto" src={photoFor(postPhoto)} alt={short(postPhoto)} />
+              <>
+                <img className="fullPhoto" src={photoFor(postPhoto)} alt={short(postPhoto)} />
+                <PlaceSource place={postPhoto} photoOnly />
+              </>
             )}
             {modal === 'photo' && active && (
-              <img className="fullPhoto" src={photoFor(active)} alt={short(active)} />
+              <>
+                <img className="fullPhoto" src={photoFor(active)} alt={short(active)} />
+                <PlaceSource place={active} photoOnly />
+              </>
             )}
             {modal === 'filters' && (
               <>
@@ -1181,7 +1259,7 @@ function App() {
                         setModal('planner')
                       }}
                     >
-                      {short(p)}
+                      {cn(p.name)}
                       <span>{cn(p.region)}</span>
                     </button>
                   ))}
@@ -1234,12 +1312,15 @@ function App() {
                       </button>
                     ))}
                   </div>
+                  {data.api.shared && !form.origin && (
+                    <p className="requestHelp">使用当前位置规划后，所有访客都能看到出发地点。</p>
+                  )}
                   <label className="requestLabel">
                     自定义要求 <span>选填</span>
                     <textarea
                       rows={3}
                       maxLength={600}
-                      placeholder="例如，少走路，想吃拉面，晚上看夜景"
+                      placeholder="例如，午餐找一家顺路的汉堡店，晚上看夜景"
                       value={form.request}
                       onChange={(e) => setField('request', e.target.value)}
                     />
@@ -1287,7 +1368,7 @@ function App() {
                         checked={form.outside}
                         onChange={(e) => setField('outside', e.target.checked)}
                       />
-                      也推荐清单以外的附近地点
+                      也推荐附近的其他景点
                     </label>
                   )}
                 </fieldset>
@@ -1339,12 +1420,15 @@ function App() {
                     : '填写 GOOGLE_MAPS_API_KEY 即可查询路程耗时，未配置时公共交通耗时为估算值。'}
                 </p>
                 <p>
-                  行程和编辑内容保存在本地服务器。计算路线时会将站点坐标发送给路线服务商。启用智能规划后，候选地点、备注和偏好会发送给
+                  {data.api.shared
+                    ? '这是公开共享的行程。所有访客都可以查看和编辑，服务额度由大家共用。'
+                    : '行程和编辑内容保存在本地服务器。'}
+                  计算路线时会将站点坐标发送给路线服务商。启用智能规划后，候选地点、备注和偏好会发送给
                   OpenAI。
                 </p>
                 <h3>地图与图片</h3>
                 <p>
-                  默认底图为谷歌地图，备用底图来自开放街图及日本国土地理院。加载谷歌地图时会发送当前地图范围。图片来自维基共享资源和小红书。{' '}
+                  默认底图为谷歌地图，备用底图来自开放街图及日本国土地理院。加载谷歌地图时会发送当前地图范围。沿途搜索会向谷歌发送地点关键词和附近路线。清单外地点的详情和照片来自谷歌地图。{' '}
                   <a href="/photos.html" target="_blank" rel="noreferrer">
                     图片来源
                   </a>

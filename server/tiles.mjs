@@ -1,3 +1,4 @@
+import { shared } from './sharing.mjs'
 // Google Map Tiles API. Share only the provider session across views, never a user key or tile cache.
 const hide = (featureType, elementType = 'labels') => ({
   featureType,
@@ -41,6 +42,7 @@ export function googleTiles(key) {
   async function request(path, params = {}, body) {
     const url = new URL(path, 'https://tile.googleapis.com')
     url.search = new URLSearchParams({ ...params, key })
+    if (shared && !shared.charge('maps')) throw Error('Map budget reached')
     const res = await fetch(url, {
       ...(body
         ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }

@@ -3,9 +3,11 @@ import { DatabaseSync } from 'node:sqlite'
 import { readFileSync, mkdirSync, existsSync, statSync, createReadStream } from 'node:fs'
 import { extname, resolve } from 'node:path'
 import { timingSafeEqual } from 'node:crypto'
+import { shared, validPlan, validTrip } from './sharing.mjs'
+import { PlaceError, external, refreshPlace, stripPlaces } from './discovery.mjs'
 import { googleTiles } from './tiles.mjs'
 import { refresh, original, key as listId } from './maps.mjs'
-import { planDay, plannerModel, route } from './plan.mjs'
+import { planDay, plannerModel, reviseDay, route } from './plan.mjs'
 const {
   HOST = '127.0.0.1',
   PORT = '4173',
@@ -28,7 +30,18 @@ const get = () => {
   const row = db.prepare('SELECT * FROM trip WHERE id=1').get()
   return { ...JSON.parse(row.body), rev: row.rev }
 }
-const api = { model: plannerModel, ai: !!OPENAI_API_KEY, google: !!GOOGLE_MAPS_API_KEY, original }
+const snapshot = () => shared.backup(db.prepare('SELECT rev,body FROM trip WHERE id=1').get())
+if (shared) {
+  snapshot()
+  setInterval(snapshot, 3600000).unref()
+}
+const api = {
+  shared: !!shared,
+  model: plannerModel,
+  ai: !!OPENAI_API_KEY,
+  google: !!GOOGLE_MAPS_API_KEY,
+  original: shared ? '' : original,
+}
 const send = (res, status, data) => {
   res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
   res.end(JSON.stringify(data))
@@ -46,7 +59,7 @@ const mime = {
 }
 const dist = resolve('dist')
 const getMap = googleTiles(GOOGLE_MAPS_API_KEY)
-createServer(async (req, res) => {
+const app = createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff')
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
   res.setHeader('X-Frame-Options', 'DENY')
@@ -78,6 +91,14 @@ createServer(async (req, res) => {
         return send(res, 502, { error: '谷歌地图暂不可用' })
       }
     }
+    if (path === '/api/place' && req.method === 'GET') {
+      const params = new URL(req.url, 'http://localhost').searchParams
+      const day = get().days[params.get('date')]
+      const stop = day?.stops?.find((p) => p.id === params.get('id'))
+      if (!external(stop)) return send(res, 404, { error: '该地点不在行程中。' })
+      if (shared && !shared.permit('place')) return send(res, 429, { error: '请稍后再试。' })
+      return send(res, 200, await refreshPlace(stop, day.date))
+    }
     if (path === '/api/trip' && req.method === 'GET') return send(res, 200, { ...get(), api })
     if (
       req.method !== 'POST' ||
@@ -85,6 +106,10 @@ createServer(async (req, res) => {
       req.headers['sec-fetch-site'] === 'cross-site'
     )
       return send(res, 403, { error: '无效请求' })
+    if (shared && !shared.permit(path.slice(5))) {
+      res.setHeader('Retry-After', '60')
+      return send(res, 429, { error: '操作较频繁，请一分钟后再试。' })
+    }
     let raw = ''
     req.setEncoding('utf8')
     for await (const chunk of req) {
@@ -93,6 +118,26 @@ createServer(async (req, res) => {
     }
     const input = JSON.parse(raw),
       prev = get()
+    if (path === '/api/plan' && input?.action === 'revise') {
+      if (input.rev !== prev.rev)
+        return send(res, 409, { error: '行程已更新，请确认最新内容后再修改。' })
+      if (
+        typeof input.date !== 'string' ||
+        !Object.hasOwn(prev.days, input.date) ||
+        typeof input.comment !== 'string' ||
+        !input.comment.trim() ||
+        input.comment.length > 600
+      )
+        return send(res, 400, { error: '请选择已有行程并填写修改要求。' })
+      const day = prev.days[input.date]
+      day.stops = await Promise.all(day.stops.map((p) => refreshPlace(p, day.date, false)))
+      const result = await reviseDay(day, input.comment.trim(), prev)
+      return send(res, result.error ? 422 : 200, result)
+    }
+    if (shared && path === '/api/plan' && (!validPlan(input) || raw.length > 100000))
+      return send(res, 400, { error: '规划参数无效。' })
+    if (shared && path === '/api/route' && (input.mode !== 'Transit' || raw.length > 300000))
+      return send(res, 400, { error: '路线参数无效。' })
     if (path === '/api/plan') return send(res, 200, await planDay(input, prev))
     if (path === '/api/route') return send(res, 200, await route(input))
     if (input.rev !== prev.rev)
@@ -101,8 +146,11 @@ createServer(async (req, res) => {
       })
     let next
     if (path === '/api/refresh') {
-      if (!listId) return send(res, 503, { error: '请先在 .env 中设置 GOOGLE_MAPS_LIST_ID 并重启服务。' })
+      if (!listId)
+        return send(res, 503, { error: '请先在 .env 中设置 GOOGLE_MAPS_LIST_ID 并重启服务。' })
       if (syncing) return send(res, 429, { error: '正在刷新，请稍候。' })
+      if (shared && !shared.charge('refresh'))
+        return send(res, 429, { error: '今天的清单刷新次数已用完。' })
       syncing = true
       try {
         const places = await refresh(seed)
@@ -134,14 +182,26 @@ createServer(async (req, res) => {
       )
         throw Error('行程数据无效')
     } else return send(res, 404, { error: '找不到内容' })
+    stripPlaces(next.days)
     delete next.rev
+    const serialized = JSON.stringify(next)
+    if (shared) {
+      if (!validTrip(next) || Buffer.byteLength(serialized) > 1500000)
+        return send(res, 400, { error: '行程数据无效或过大。' })
+      if (!shared.charge('write')) return send(res, 429, { error: '今天的编辑次数已用完。' })
+      snapshot()
+    }
     const saved = db
       .prepare('UPDATE trip SET rev=rev+1,body=? WHERE id=1 AND rev=?')
-      .run(JSON.stringify(next), prev.rev)
+      .run(serialized, prev.rev)
     if (!saved.changes) return send(res, 409, { error: '行程已变更，请刷新后重试。' })
     send(res, 200, { ...get(), api })
   } catch (e) {
+    if (e instanceof PlaceError) return send(res, 422, { error: e.message })
     console.error(e.message)
     send(res, 400, { error: '操作失败，请检查设置后重试。' })
   }
-}).listen(Number(PORT), HOST, () => console.log('北海道行程助手已启动 http://' + HOST + ':' + PORT))
+})
+app.listen(Number(PORT), HOST, () =>
+  console.log('北海道行程助手已启动 http://' + HOST + ':' + app.address().port),
+)

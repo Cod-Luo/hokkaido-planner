@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { parseList } from './maps.mjs'
-import { generate, route, planDay } from './plan.mjs'
+import { generate, route, planDay, reviseDay } from './plan.mjs'
 import { readFileSync } from 'node:fs'
 const places = JSON.parse(readFileSync(new URL('places.json', import.meta.url)))
 const db = { places, visited: [], edits: {} }
@@ -157,6 +157,8 @@ function visit(i, minutes = 45) {
   return {
     i,
     minutes,
+    meal: 'none',
+    mealTime: '',
     highlight: '可以俯瞰市区。',
     activity: '到窗边看夜景。',
     timing: '晚餐后正好看灯光。',
@@ -287,4 +289,112 @@ test('只去已选地点时不会为填满晚上而增加地点', async (t) => {
   assert.equal(day.stops.length, 1)
   assert.equal(day.stops[0].id, places[3].id)
   assert.equal(ai.length, 1)
+})
+
+test('札幌站南口灯光秀安排在亮灯后，不影响从札幌站出发或返回', async (t) => {
+  const station = places[9]
+  const tower = places[22]
+  const input = { ...params, ids: [station.id, tower.id], strategy: 'only', start: '15:00' }
+  const local = await planDay(input, db)
+  assert.equal(local.stops[0].id, tower.id)
+  assert.equal(local.stops[1].arrival, '16:30')
+  assert.ok(local.stops[1].wait > 0)
+  const { ai } = mockPlanner(t, () => ({ stops: [visit(0), visit(1)] }))
+  const plan = await planDay(input, db)
+  assert.equal(ai[0].from, 'Sapporo Station')
+  assert.match(ai[0].places[0].access, /16:30/)
+  assert.equal(plan.stops[1].id, station.id)
+  assert.equal(plan.stops[1].arrival, '16:30')
+  const later = await route({ ...plan, start: '17:30' })
+  assert.equal(later.stops[1].wait, undefined)
+  const commute = await route({ ...params, stops: [tower], finish: station })
+  assert.ok(commute.ended < '11:00')
+})
+
+test('本地规划按抵达时间安排午餐、晚餐，下午出发不补午餐', async () => {
+  for (const start of ['09:00', '10:00', '15:00']) {
+    const day = await planDay({ ...params, start }, db)
+    const lunches = day.stops.filter((p) => p.meal === 'lunch')
+    const dinners = day.stops.filter((p) => p.meal === 'dinner')
+    assert.equal(lunches.length, start === '15:00' ? 0 : 1)
+    assert.equal(dinners.length, 1)
+    assert.ok(lunches.every((p) => p.arrival >= '11:30' && p.arrival <= '13:30'))
+    assert.ok(dinners.every((p) => p.arrival >= '17:30' && p.arrival <= '19:30'))
+  }
+})
+
+test('过早到餐厅时，空闲时间单列，交通和用餐时间分开计算', async (t) => {
+  mockPlanner(
+    t,
+    () => ({
+      stops: [{ ...visit(0, 20), meal: 'dinner', mealTime: '18:00' }],
+    }),
+    () => 12,
+  )
+  const day = await planDay({ ...params, ids: [places[16].id], strategy: 'only', start: '15:00' }, db)
+  const [meal] = day.stops
+  assert.equal(meal.arrival, '18:00')
+  assert.equal(meal.travel, 12)
+  assert.equal(meal.wait, 168)
+  assert.equal(meal.minutes, 45)
+  assert.equal(meal.depart, '18:45')
+})
+
+test('按本次要求替换已选地点，保留起终点及已完成行程，不再自动补回删除的地点', async (t) => {
+  const day = await route({
+    ...params,
+    ids: [places[0].id, places[1].id],
+    strategy: 'only',
+    finish: places[9],
+    request: '轻松一点',
+    history: [places[4]],
+    stops: [places[0], places[1]],
+  })
+  const comment = '把第二站换成寿司，12 点吃，其他不变'
+  const { ai } = mockPlanner(t, (input) => ({
+    removed: [1],
+    problem: '',
+    stops: [
+      visit(0),
+      {
+        ...visit(input.places.find((p) => p.name === places[16].name).i, 80),
+        meal: 'lunch',
+        mealTime: '12:00',
+      },
+    ],
+  }))
+  const updated = await reviseDay(day, comment, { ...db, visited: [places[0].id] })
+  assert.equal(ai.length, 1)
+  assert.equal(ai[0].phase, 'revision')
+  assert.equal(ai[0].comment, comment)
+  assert.equal(ai[0].current[1].number, 2)
+  assert.equal(ai[0].current[1].arrival, day.stops[1].arrival)
+  assert.equal(ai[0].preferences, day.request)
+  assert.equal(
+    ai[0].places.some((p) => p.name === places[4].name),
+    false,
+  )
+  assert.deepEqual(updated.ids, [places[0].id, places[16].id])
+  assert.equal(updated.stops[1].arrival, '12:00')
+  assert.equal(updated.stops[1].depart, '13:20')
+  assert.deepEqual(updated.history, day.history)
+  assert.deepEqual(updated.origin, day.origin)
+  assert.deepEqual(updated.finish, day.finish)
+  assert.ok(!JSON.stringify(updated).includes(comment))
+})
+
+test('AI 出错、漏掉未删除的站点或超时均保留原计划', async (t) => {
+  const day = await route({ ...params, start: '19:00', stops: [places[0], places[9]] })
+  const original = structuredClone(day)
+  const replies = [
+    null,
+    { stops: [visit(0)], removed: [] },
+    { stops: [visit(0, 180), visit(1)], removed: [] },
+  ]
+  mockPlanner(t, () => replies.shift())
+  for (let i = 0; i < 3; i++) {
+    const result = await reviseDay(day, '第一站玩久一点', db)
+    assert.match(result.error, /已保留/)
+    assert.deepEqual(day, original)
+  }
 })
