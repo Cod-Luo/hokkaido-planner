@@ -1,0 +1,45 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { searchLinks } from '../src/rednote.mjs'
+
+const read = (file) => readFileSync(new URL(file, import.meta.url))
+const places = JSON.parse(read('places.json'))
+const media = JSON.parse(read('../src/placeMedia.json'))
+
+test('每个原始地点按稳定编号关联一张本地图片和中文关键词', () => {
+  const images = new Set()
+  for (const place of [...places].reverse()) {
+    const { image, keyword } = media[place.id]
+    assert.match(keyword, /\p{Script=Han}/u)
+    assert.match(image, /^\/img\/[a-z0-9-]+\.(jpg|webp)$/)
+    assert.ok(read('../public' + image).length > 1000)
+    images.add(image)
+  }
+  assert.equal(images.size, places.length)
+})
+
+test('小红书应用和网页版使用同一个关键词，特殊字符仅编码一次', () => {
+  for (const name of [...Object.values(media).map((x) => x.keyword), '新地点 & 100% #札幌? + 茶屋']) {
+    const links = searchLinks(name)
+    const app = new URL(links.app)
+    assert.equal(app.protocol, 'xhsdiscover:')
+    assert.equal(app.host, 'search')
+    assert.equal(app.pathname, '/result')
+    assert.equal(app.searchParams.get('target_search'), 'notes')
+    const web = new URL(links.web)
+    assert.equal(web.origin, 'https://www.rednote.com')
+    assert.equal(web.pathname, '/search_result')
+    for (const url of [app, web]) assert.equal(url.searchParams.get('keyword'), name)
+  }
+})
+
+test('地图标记使用英文名称，并保留未收录的新地点名称', async () => {
+  const { mapName } = await import('../src/mapLabels.mjs')
+  for (const p of places) {
+    assert.match(mapName(p.name), /[a-z]/i)
+    assert.doesNotMatch(mapName(p.name), /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u)
+  }
+  assert.equal(mapName('Hokkaido Jingu'), 'Hokkaido Shrine')
+  assert.equal(mapName('My hotel'), 'My hotel')
+})
