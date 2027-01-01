@@ -54,8 +54,9 @@ test('日文地名按编号匹配，清单改名或排序后不串名，新增�
   assert.equal(japaneseName({ id: 'new', name: tower.name }), '')
 })
 
-test('行程长文中每个内置地点和补充推荐都有中文介绍和本地配图', () => {
-  const ids = [...places.map((p) => p.id), ...Array.from({ length: 7 }, (_, i) => 'extra' + i)]
+test('行程长文只为收藏清单的地点预设中文介绍和本地配图', () => {
+  const ids = places.map((p) => p.id)
+  assert.deepEqual(Object.keys(media).sort(), [...ids].sort())
   for (const id of ids) {
     const { lead, image } = media[id]
     assert.match(lead, /[\p{Script=Han}]{4}/u)

@@ -95,7 +95,6 @@ function App() {
     strategy: 'mix',
     pace: 'Balanced',
     request: '',
-    outside: false,
   })
   const [editingDay, setEditingDay] = useState(false)
   const [nextRequest, setNextRequest] = useState({ date: '', text: '' })
@@ -294,7 +293,6 @@ function App() {
           : 'mix',
       pace: base?.pace ?? 'Balanced',
       request: base?.request ?? '',
-      outside: base?.outside ?? false,
     })
     setPlaceQuery('')
     setReplan(again)
@@ -317,7 +315,7 @@ function App() {
       const completed = replan
         ? [...(day?.history || []), ...(day?.stops.filter((x) => data.visited.includes(x.id)) || [])]
         : []
-      const { date: d, start, finish, pace, outside, request } = form
+      const { date: d, start, finish, pace, request } = form
       let origin = form.origin
       if (!origin) {
         setBusy('locating')
@@ -336,7 +334,6 @@ function App() {
         origin,
         finish,
         pace,
-        outside,
         strategy,
         request,
         ids: targets.map((p) => p.id),
@@ -904,7 +901,6 @@ function App() {
                   <textarea
                     className="nextRequest"
                     aria-label="本次重新规划的要求"
-                    placeholder="例如，午餐想吃汉堡，找一家顺路的店"
                     rows={2}
                     maxLength={600}
                     value={comment}
@@ -1312,15 +1308,11 @@ function App() {
                       </button>
                     ))}
                   </div>
-                  {data.api.shared && !form.origin && (
-                    <p className="requestHelp">使用当前位置规划后，所有访客都能看到出发地点。</p>
-                  )}
                   <label className="requestLabel">
-                    自定义要求 <span>选填</span>
+                    自定义要求
                     <textarea
                       rows={3}
                       maxLength={600}
-                      placeholder="例如，午餐找一家顺路的汉堡店，晚上看夜景"
                       value={form.request}
                       onChange={(e) => setField('request', e.target.value)}
                     />
@@ -1360,16 +1352,6 @@ function App() {
                         </button>
                       ))}
                     </div>
-                  )}
-                  {strategy !== 'only' && (
-                    <label className="check">
-                      <input
-                        type="checkbox"
-                        checked={form.outside}
-                        onChange={(e) => setField('outside', e.target.checked)}
-                      />
-                      也推荐附近的其他景点
-                    </label>
                   )}
                 </fieldset>
                 <button

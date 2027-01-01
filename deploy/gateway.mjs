@@ -13,7 +13,7 @@ const login = `<!doctype html><html lang="zh-CN">
 <style>body{font:16px/1.7 system-ui;color:#203455;background:#f4f7fb;margin:0;display:grid;place-items:center;min-height:90vh}
 main{background:white;padding:28px;border-radius:18px;margin:20px;box-shadow:0 4px 24px #15254d0c;max-width:340px}
 h1{font-size:22px;margin:0}p{color:#526585;margin:8px 0 0}</style>
-<main><h1>私人行程</h1><p>请扫描 Mac 上的私人二维码，或使用完整的行程链接打开。</p></main>
+<main><h1>私人行程</h1><p>请使用完整的行程链接打开。</p></main>
 <script>
 const secret = new URLSearchParams(location.hash.slice(1)).get('invite')
 if (secret) {
@@ -24,7 +24,7 @@ if (secret) {
     .then(res => {
       if (!res.ok) throw Error()
       location.replace('/')
-    }).catch(() => { message.textContent = '链接已失效或连接中断，请重新扫描 Mac 上的二维码。' })
+    }).catch(() => { message.textContent = '链接已失效或连接中断，请重新打开最新的行程链接。' })
 }
 </script></html>`
 

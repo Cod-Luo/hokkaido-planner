@@ -311,13 +311,13 @@ test('札幌站南口灯光秀安排在亮灯后，不影响从札幌站出发�
   assert.ok(commute.ended < '11:00')
 })
 
-test('本地规划按抵达时间安排午餐、晚餐，下午出发不补午餐', async () => {
+test('本地规划不强制用餐，安排的午晚餐须在合理时段内', async () => {
   for (const start of ['09:00', '10:00', '15:00']) {
     const day = await planDay({ ...params, start }, db)
     const lunches = day.stops.filter((p) => p.meal === 'lunch')
     const dinners = day.stops.filter((p) => p.meal === 'dinner')
-    assert.equal(lunches.length, start === '15:00' ? 0 : 1)
-    assert.equal(dinners.length, 1)
+    assert.ok(lunches.length <= (start === '15:00' ? 0 : 1))
+    assert.ok(dinners.length <= 1)
     assert.ok(lunches.every((p) => p.arrival >= '11:30' && p.arrival <= '13:30'))
     assert.ok(dinners.every((p) => p.arrival >= '17:30' && p.arrival <= '19:30'))
   }
@@ -397,4 +397,94 @@ test('AI 出错、漏掉未删除的站点或超时均保留原计划', async (t
     assert.match(result.error, /已保留/)
     assert.deepEqual(day, original)
   }
+})
+
+test('圆山片区一起游览，不为二条市场午餐往返神宫，保留亮灯时间', async (t) => {
+  const pins = [10, 1, 3, 26, 0, 22, 9, 16, 5, 25, 23].map((i) => places[i])
+  const stops = [30, 65, 60, 25, 45, 50, 40, 90, 15, 20, 60].map((n, i) => ({
+    ...visit(i, n),
+    meal: i === 2 ? 'lunch' : i === 7 ? 'dinner' : 'none',
+  }))
+  const { ai } = mockPlanner(t, (input) => ({ stops: input.phase === 'initial' ? stops : [] }))
+  const form = {
+    ...params,
+    start: '09:25',
+    origin: places[5],
+    pace: 'Relaxed',
+    ids: [places[5].id],
+    outside: true,
+  }
+  const expected = [0, 1, 3, 2, 4, 5, 6, 7, 8, 9, 10].map((i) => pins[i].id)
+  const plan = await planDay(form, { ...db, places: pins })
+  assert.equal(ai[0].places.length, pins.length)
+  assert.deepEqual(
+    plan.stops.map((p) => p.id),
+    expected,
+  )
+  assert.equal(plan.stops[2].guide.timing, '')
+  assert.equal(plan.stops[3].arrival, '12:36')
+  assert.equal(plan.stops[6].arrival, '16:30')
+  assert.ok(plan.ended <= '21:00')
+  // Even if the model already grouped the shrine and tea room, the old meal
+  // promotion rule used to pull the market ahead of the tea room.
+  ;[stops[2], stops[3]] = [stops[3], stops[2]]
+  const grouped = await planDay(form, { ...db, places: pins })
+  assert.deepEqual(
+    grouped.stops.slice(0, 5).map((p) => p.id),
+    expected.slice(0, 5),
+  )
+  assert.deepEqual(new Set(grouped.stops.map((p) => p.id)), new Set(expected))
+  assert.equal(grouped.stops[2].guide.timing, visit(3).timing)
+})
+
+test('保留指定顺序，不移动有预约时间的午餐', async (t) => {
+  const pins = [places[1], places[3], places[26], places[0]]
+  const stops = [
+    visit(0, 60),
+    { ...visit(1, 50), meal: 'lunch', mealTime: '12:00' },
+    visit(2, 45),
+    visit(3, 45),
+  ]
+  const form = {
+    ...params,
+    origin: places[1],
+    start: '10:20',
+    ids: pins.map((p) => p.id),
+    strategy: 'only',
+  }
+  mockPlanner(t, (input) => ({ stops, preserveOrder: input.preferences.includes('先去') }))
+  const fixed = await planDay(form, { ...db, places: pins })
+  assert.equal(fixed.stops[1].arrival, '12:00')
+  assert.equal(fixed.stops[1].id, pins[1].id)
+  stops[1].mealTime = ''
+  const explicit = await planDay({ ...form, request: '先去市场再回神宫茶屋' }, { ...db, places: pins })
+  assert.deepEqual(
+    explicit.stops.map((p) => p.id),
+    form.ids,
+  )
+})
+
+test('跳过绕路的可选餐厅，用户选定的餐厅照常保留', async (t) => {
+  const pins = [places[0], places[17], places[3]]
+  const form = { ...params, origin: places[0], start: '11:30', ids: [pins[0].id, pins[2].id] }
+  mockPlanner(t, (input) => ({
+    stops:
+      input.phase === 'initial' ? [visit(0, 20), { ...visit(1, 50), meal: 'lunch' }, visit(2, 20)] : [],
+  }))
+  const skip = await planDay(form, { ...db, places: pins })
+  assert.deepEqual(
+    skip.stops.map((p) => p.id),
+    form.ids,
+  )
+  const keep = await planDay({ ...form, ids: pins.map((p) => p.id) }, { ...db, places: pins })
+  assert.ok(keep.stops.some((p) => p.id === pins[1].id && p.meal === 'lunch'))
+})
+
+test('不为可选午餐等候几个小时，旧版附近选项不会带回预设地点', async () => {
+  const local = { ...db, places: [places[0], places[16]] }
+  const plan = await planDay({ ...params, start: '09:00', origin: places[0], outside: true }, local)
+  assert.deepEqual(
+    plan.stops.map((p) => p.id),
+    [places[0].id],
+  )
 })

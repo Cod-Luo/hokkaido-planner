@@ -52,7 +52,6 @@ nav,
 .options,
 .travel,
 .stopName,
-.check,
 .chosen {
   display: flex;
   align-items: center;
@@ -654,19 +653,6 @@ textarea,
 .dialog .primary,
 .details .primary {
   margin-top: 18px;
-}
-.dialog .check {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  font-weight: 600;
-  margin: 16px 0;
-}
-.check input {
-  width: 17px;
-  height: 17px;
-  accent-color: var(--blue);
-  margin: 0;
 }
 .options {
   gap: 8px;
@@ -1882,12 +1868,6 @@ h2 {
 }
 .points button {
   min-height: 46px;
-}
-.requestLabel span {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--soft);
-  margin-left: 5px;
 }
 .dialog .requestLabel textarea {
   font-size: 16px;

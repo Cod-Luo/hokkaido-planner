@@ -32,24 +32,6 @@ const estimate = (a, b, mode) => {
             : 5 + d * (d > 35 ? 1.6 : 2.8),
       )
 }
-const extras = [
-  ['Odori Park', '大通公园', 'Nature', 43.0605, 141.3476],
-  ['Sapporo Clock Tower', '札幌钟楼', 'Sights', 43.0626, 141.3535],
-  ['Former Hokkaido Government Office', '北海道旧道厅', 'Sights', 43.0642, 141.3482],
-  ['Sapporo Factory', '札幌工厂', 'Shopping', 43.065, 141.363],
-  ['Otaru Canal', '小樽运河', 'Sights', 43.1992, 141.0026],
-  ['Otaru Music Box Museum', '小樽八音盒堂', 'Sights', 43.1901, 141.0079],
-  ['Hoheikyo Onsen', '丰平峡温泉', 'Activities', 42.949, 141.153],
-].map(([name, note, cat, lat, lng], i) => ({
-  id: 'extra' + i,
-  name,
-  note,
-  cat,
-  lat,
-  lng,
-  region: i < 4 ? 'Sapporo' : i < 6 ? 'Otaru' : 'Jozankei',
-  suggestion: true,
-}))
 const valid = (p) =>
   p &&
   Number.isFinite(p.lat) &&
@@ -91,7 +73,6 @@ function preference(p, min) {
   if (/Market/.test(p.name)) return min >= 570 ? 25 : -0.4
   if (/bar nano|Parfait|パフェ|Susukino/.test(p.name)) return min < 1020 ? 50 : -0.6
   if (/Tower|Moiwa|Wheel/.test(p.name)) return min > 960 ? -1 : 1.5
-  if (restaurant(p)) return -3
   if (stationLights(p)) return -2
   if (min > 980 && ['Nature', 'Activities', 'Sights'].includes(p.cat)) return 20
   return 0
@@ -144,11 +125,12 @@ export const plannerModel = process.env.OPENAI_MODEL || 'gpt-6-luna'
 const maxStops = 20
 const instructions = `You are a personal travel planner for Hokkaido, Japan. Use Japan local time.
 Build a realistic, geographically efficient itinerary from start to until, including travel to the optional final destination.
+Finish nearby stops in the same area before crossing town. Compare each leg with the next two, avoiding returns to the same area for an isolated stop. If lunch or dinner is in another area, finish nearby activities first whenever the meal window allows. Set preserveOrder only for explicit traveler sequencing or time constraints that require this order.
 Aim to finish in the last hour (20:00–21:00 for a 21:00 cutoff). Use the afternoon and evening when suitable places remain. Do not pad visits or rush between attractions to fill time.
 Follow the traveler's pace, meal preferences, exclusions, desired activities, walking limits and any request to finish earlier. Set shorterDay only if the traveler explicitly wants a shorter outing, an earlier finish or a limited number of stops.
-Choose only from places by zero-based i, once each, up to maxStops. Include every required place. In only mode never add other places. Prefer saved places over supplementary suggestions.
+Choose only from places by zero-based i, once each, up to maxStops. Include every required place. In only mode never add other places.
 Choose minutes individually for each visit, excluding travel and waits. Respect fixedMinutes. Allow enough time to eat, explore or shop depending on the actual place. Budget for transfers, queues and winter walking.
-Plan one lunch starting 11:30–13:30 (aim for 12:00–12:30) and one dinner starting 17:30–19:30 (aim for 18:00–18:30) when the trip spans them and suitable places are available. Account for travel before each meal. Never treat a 10:00 or 15:00 stop as lunch or dinner. Fill the time before meals with nearby visits. Allow 45–60 minutes for a quick meal and 75–90 for sushi or BBQ, longer for likely queues. Mark the meal field for each lunch or dinner, including at cafés and markets. Use none for breakfast, snacks, drinks and non-meals. Set mealTime to HH:MM only for a traveler-specified lunch/dinner time within those windows, otherwise use an empty string. Reserve daylight for outdoor sights. Consider evening views, shopping, dinner and dessert after dark.
+Lunch and dinner are optional, even on a full day. Honor selected restaurants and explicit meal requests. Otherwise include a meal only if it fits naturally on the way. Skip either or both rather than backtrack, wait, rush sightseeing, or fill empty time. For meals you include, account for travel and start lunch at 11:30–13:30 or dinner at 17:30–19:30. Allow 45–60 minutes for a quick meal and 75–90 for sushi or BBQ, longer for likely queues. Mark the meal field for each lunch or dinner, including at cafés and markets. Use none for breakfast, snacks, drinks and non-meals. Set mealTime to HH:MM only for a traveler-specified lunch/dinner time within those windows, otherwise use an empty string. Reserve daylight for outdoor sights. Consider evening views and shopping after dark.
 Consider the date, likely opening windows, seasonal conditions and daylight. Never invent or claim verified opening hours, weather, schedules or services. Avoid shops too early in the morning. Respect access notes. Schedule observation decks when accessible, preferably in the evening. Before opening, suggest only outdoor activities.
 On an extension, the previous stops and their times are fixed. Start at the last departure, consider meals and activities already scheduled, and return only additional stops before the final destination. Return an empty stops array if no suitable addition fits.
 Write each highlight, activity and timing in concise Simplified Chinese, one distinct sentence each. Describe what is special here, suggest something concrete to do tailored to the traveler, then explain why this point in the day suits the visit. Avoid exact clock times in prose, filler, reminders, disclaimers and holiday notices.
@@ -218,7 +200,6 @@ async function pick(candidates, required, c, previous = [], revision) {
           category: p.cat,
           note: p.note?.slice(0, 180),
           required: required.includes(p.id),
-          supplementary: !!p.suggestion,
           access: lightsStart(p, c.date)
             ? 'Visit the illuminated south plaza after 16:30 JST. Through 2027-02-11, walk along the illuminated Ekimae-dori toward Odori. This visit is distinct from a train transfer.'
             : p.name === 'Sapporo TV Tower'
@@ -244,12 +225,18 @@ async function pick(candidates, required, c, previous = [], revision) {
             properties: {
               stops: { type: 'array', items: schema },
               shorterDay: { type: 'boolean' },
+              preserveOrder: { type: 'boolean' },
               ...(revision && {
                 removed: { type: 'array', items: { type: 'integer' } },
                 problem: { type: 'string' },
               }),
             },
-            required: revision ? ['stops', 'shorterDay', 'removed', 'problem'] : ['stops', 'shorterDay'],
+            required: [
+              'stops',
+              'shorterDay',
+              'preserveOrder',
+              ...(revision ? ['removed', 'problem'] : []),
+            ],
           },
         },
       },
@@ -301,6 +288,7 @@ async function pick(candidates, required, c, previous = [], revision) {
   return {
     chosen: [...chosen.values()],
     removed: result.removed,
+    preserveOrder: !!(c.request || revision?.comment) && result.preserveOrder === true,
     shorterDay: !!c.request && result.shorterDay === true,
   }
 }
@@ -311,7 +299,7 @@ export async function reviseDay(day, comment, db) {
   if (!process.env.OPENAI_API_KEY) return failed
   const existing = new Set(day.stops.map((p) => p.id))
   const places = new Map()
-  for (const p of [...day.stops, ...db.places, ...(db.custom || []), ...(day.outside ? extras : [])]) {
+  for (const p of [...day.stops, ...db.places, ...(db.custom || [])]) {
     if (places.has(p.id)) continue
     if (!existing.has(p.id) && (db.visited.includes(p.id) || day.history?.some((h) => h.id === p.id)))
       continue
@@ -401,7 +389,6 @@ export async function generate(c, db) {
     throw Error('Invalid start')
   const required = [...new Set(c.ids || [])],
     all = [...db.places, ...(db.custom || []), ...(c.retained || [])]
-  if (c.outside) for (const p of extras) if (!all.some((x) => km(x, p) < 0.08)) all.push(p)
   const pool = [
     ...new Map(all.map((p) => [p.id, { ...p, note: db.edits[p.id] ?? p.note }])).values(),
   ].filter(
@@ -425,6 +412,7 @@ export async function generate(c, db) {
   )
     return { empty: true }
   let chosen = [],
+    preserveOrder = !!c.request,
     shorterDay = false,
     source = 'Local',
     warning = ''
@@ -442,6 +430,7 @@ export async function generate(c, db) {
         } else anchor = p
       }
       shorterDay = out.shorterDay
+      preserveOrder = out.preserveOrder
       if (!chosen.length) throw Error('empty')
       source = 'OpenAI'
     } catch (error) {
@@ -477,15 +466,15 @@ export async function generate(c, db) {
             ...must.filter((p) => !chosen.some((x) => x.id === p.id)),
           ]
         : [...(must.some((p) => !early(p)) ? must : remaining)].sort((a, b) => score(a) - score(b))
-    // Fill long gaps before a meal, but keep a nearby restaurant when almost lunchtime.
-    const priority = (p) => {
+    // Keep near-ready meals and reservations in sequence. Never promote a meal.
+    const delay = (p) => {
       const { meal, wait } = slot(p)
-      if (meal && !meals.has(meal.meal) && wait <= 10) return -1
-      return wait
+      if (source === 'OpenAI' && stationLights(p) && wait <= 60) return 0
+      return meal && (p.mealTime || wait <= 10) ? 0 : wait
     }
     // A requested search belongs between its two planned neighbours. Moving it
     // across another stop would price a different route or lose the requested meal.
-    if (!options.some((p) => p[pending])) options.sort((a, b) => priority(a) - priority(b))
+    if (!preserveOrder && !options.some((p) => p[pending])) options.sort((a, b) => delay(a) - delay(b))
     function score(p) {
       return (
         km(p, from) * (prefs.nearby ? 2.5 : 1) +
@@ -498,7 +487,8 @@ export async function generate(c, db) {
       if (required.includes(x.id)) return true
       const { meal, arrival, start, wait } = slot(x)
       if (meal && (meals.has(meal.meal) || arrival > meal.end)) return false
-      if (wait && (!meal || (source === 'Local' && wait > 30))) return false
+      if (wait && !meal && delay(x)) return false
+      if (meal && ((!c.request && wait > 10) || (source === 'Local' && wait > 30))) return false
       if (result.length + must.length >= maxStops) return false
       if (source === 'Local') {
         if (prefs.blocked(x) || preference(x, arrival) > 10) return false
@@ -524,31 +514,16 @@ export async function generate(c, db) {
     if (meal) meals.add(meal.meal)
     now = start + (p.minutes || duration(p, c.pace))
     from = p
-    result.push({ ...p, until: now, minutes: p.minutes || duration(p, c.pace) })
+    result.push({ ...p, meal: meal?.meal ?? p.meal, minutes: p.minutes || duration(p, c.pace) })
   }
   if (!result.length) return { empty: true }
   if (required.some((id) => !result.some((x) => x.id === id))) throw Error('Unavailable required place')
-  // Improve the nearest-neighbour order for an explicit set of destinations.
-  if (
-    source === 'Local' &&
-    c.strategy === 'only' &&
-    !c.request &&
-    !meals.size &&
-    !result.some(stationLights)
-  ) {
-    const len = (list) =>
-      list.reduce((d, p, i) => d + km(i ? list[i - 1] : c.origin, p), 0) +
-      (c.finish ? km(list.at(-1), c.finish) : 0)
-    for (let pass = 0; pass < 3; pass++) {
-      for (let i = 0; i < result.length; i++)
-        for (let j = i + 1; j < result.length; j++) {
-          const better = [
-            ...result.slice(0, i),
-            ...result.slice(i, j + 1).reverse(),
-            ...result.slice(j + 1),
-          ]
-          if (len(better) + 0.01 < len(result)) result.splice(0, result.length, ...better)
-        }
+  if (!preserveOrder) improveOrder(result, c)
+  if (!c.request) {
+    for (let i = result.length - 1; i >= 0 && result.length > 1; i--) {
+      const p = result[i]
+      if (required.includes(p.id) || !mealWindows[p.meal]) continue
+      if (mealDetour(c, result[i - 1] ?? c.origin, p, result[i + 1] ?? c.finish)) result.splice(i, 1)
     }
   }
   // Keep provider data in this request only. A new departure time needs a new lookup.
@@ -601,17 +576,122 @@ export async function generate(c, db) {
   return { ...day, source, warning }
 }
 
+// An unsolicited meal should be on the way, not a separate trip across town.
+function mealDetour(c, from, p, next) {
+  const extra = next ? estimate(p, next, c.mode) - estimate(from, next, c.mode) : 0
+  return estimate(from, p, c.mode) + extra > 15
+}
+
+// Try short local changes before paying for directions. A stop can move across
+// lunch without moving the meal out of its window. Never sort manual edits.
+function improveOrder(stops, c) {
+  if (stops.length < 2 || stops.some((p) => p[pending] || external(p))) return
+  const costs = new Map()
+  function leg(a, b) {
+    if (!costs.has(a)) costs.set(a, new Map())
+    const row = costs.get(a)
+    if (!row.has(b)) row.set(b, { minutes: estimate(a, b, c.mode), distance: km(a, b) })
+    return row.get(b)
+  }
+  const original = stops.slice()
+  const bounds = new Map()
+  function evaluate(order, baseline = false) {
+    let now = time(c.start),
+      from = c.origin,
+      travel = 0,
+      distance = 0
+    const meals = new Set()
+    for (const p of order) {
+      const ride = leg(from, p)
+      travel += ride.minutes
+      distance += ride.distance
+      now += ride.minutes
+      const meal = mealSlot(p, now, meals)
+      if (meal) {
+        if (meals.has(meal.meal) || now > meal.end) return null
+        meals.add(meal.meal)
+      }
+      now = Math.max(now, lightsStart(p, c.date), meal?.start ?? 0)
+      if (baseline) {
+        // Preserve evening visits, daylight activities and specific meal times.
+        const evening = /Tower|Moiwa|Wheel|Susukino|Parfait|パフェ|bar nano/.test(p.name)
+        bounds.set(p, {
+          planned: now,
+          earliest: evening && now >= 960 ? 960 : p.name === 'Sapporo TV Tower' && now >= 540 ? 540 : 0,
+          latest: meal && p.mealTime ? now : p.cat === 'Nature' && now < 960 ? 960 : Infinity,
+          penalty: Math.max(10, preference(p, now)),
+        })
+      } else {
+        const { earliest, latest, penalty, planned } = bounds.get(p)
+        // Keep changes local so a small saving can't invert the entire day.
+        if (Math.abs(now - planned) > 180) return null
+        if (now < earliest || now > latest || preference(p, now) > penalty) return null
+      }
+      now += p.minutes
+      from = p
+    }
+    if (c.finish) {
+      const last = leg(from, c.finish)
+      travel += last.minutes
+      distance += last.distance
+      now += last.minutes
+    }
+    return { travel, distance, end: now }
+  }
+  let best = evaluate(stops, true)
+  if (!best) return
+  // At most 20 stops. Prefer the original sequence for small differences.
+  for (let pass = 0; pass < 4; pass++) {
+    let winner = stops
+    const consider = (order) => {
+      const score = evaluate(order)
+      if (!score || score.end > best.end || score.distance > best.distance) return
+      if (
+        score.travel > best.travel ||
+        (best.travel - score.travel < 5 && best.distance - score.distance < 0.4)
+      )
+        return
+      best = score
+      winner = order
+    }
+    for (let i = 0; i < stops.length; i++) {
+      for (let j = 0; j < stops.length; j++) {
+        if (i === j) continue
+        const moved = stops.slice()
+        moved.splice(j, 0, ...moved.splice(i, 1))
+        consider(moved)
+        if (j > i + 1)
+          consider([...stops.slice(0, i), ...stops.slice(i, j + 1).reverse(), ...stops.slice(j + 1)])
+      }
+    }
+    if (winner === stops) break
+    stops.splice(0, stops.length, ...winner)
+  }
+  for (const [i, p] of stops.entries()) {
+    if (
+      p.guide &&
+      (original[i] !== p || original[i - 1] !== stops[i - 1] || original[i + 1] !== stops[i + 1])
+    )
+      p.guide = { ...p.guide, timing: '' }
+  }
+}
+
 async function extendDay(day, suggestions, schedule) {
   const extra = []
   const meals = new Set(day.stops.map((p) => p.meal))
   let last = day.stops.at(-1)
   let depart = time(last.depart)
-  for (const p of suggestions) {
+  for (const [i, p] of suggestions.entries()) {
     if (day.stops.length + extra.length >= maxStops) break
     const arrival = depart + estimate(last, p, day.mode)
     if (arrival < lightsStart(p, day.date)) continue
     const meal = mealSlot(p, arrival, meals)
-    if (meal && (meals.has(meal.meal) || arrival < meal.start - 30 || arrival > meal.end)) continue
+    if (meal && !day.request && mealDetour(day, last, p, suggestions[i + 1] ?? day.finish)) continue
+    if (
+      meal &&
+      (meals.has(meal.meal) || arrival < meal.start - (day.request ? 30 : 10) || arrival > meal.end)
+    )
+      continue
     const next = Math.max(arrival, meal?.start ?? 0) + p.minutes
     if (next + (day.finish ? estimate(p, day.finish, day.mode) : 0) > time(day.end)) continue
     extra.push(p)

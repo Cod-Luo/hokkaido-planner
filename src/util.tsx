@@ -57,7 +57,6 @@ export type Form = {
   mode: string
   pace: string
   strategy: string
-  outside: boolean
   request: string
 }
 export type Day = Form & {
@@ -170,13 +169,6 @@ const labels: Record<string, string> = {
   'Tanukikoji Shopping Street': '狸小路商店街',
   'Zenibako Station': '钱函站',
   'Snow・World・Toya': '洞爷湖雪地摩托',
-  'Odori Park': '大通公园',
-  'Sapporo Clock Tower': '札幌钟楼',
-  'Former Hokkaido Government Office': '北海道旧道厅',
-  'Sapporo Factory': '札幌工厂',
-  'Otaru Canal': '小樽运河',
-  'Otaru Music Box Museum': '小樽八音盒堂',
-  'Hoheikyo Onsen': '丰平峡温泉',
 }
 export const cn = (text = '') => (Object.hasOwn(labels, text) ? labels[text] : text)
 export const short = (p: Place) => catalog[p.id]?.title || cn(p.name)

@@ -107,7 +107,6 @@ export function validPlan(v) {
     point(v.origin) &&
     (v.finish == null || point(v.finish)) &&
     text(v.request ?? '', 600) &&
-    typeof (v.outside ?? false) === 'boolean' &&
     ['only', 'mix'].includes(v.strategy) &&
     ['Balanced', 'Relaxed', 'Packed'].includes(v.pace) &&
     list(v.ids, 20, id) &&
